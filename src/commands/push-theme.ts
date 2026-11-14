@@ -7,11 +7,15 @@ import {
   checkThemeBuildArtifacts,
   remoteThemePath,
   resolveThemePaths,
+  themeHasProductionScript,
 } from "../services/theme-path.js";
 import { resolveRemoteWpPath } from "../services/wpcli.js";
 import { assertRemotePathSafe } from "../services/remote-path-safety.js";
 import { confirmProduction } from "../utils/confirm.js";
+import { assertRemoteConfigured } from "../utils/remote-placeholder.js";
 import { logInfo } from "../utils/logger.js";
+import { holdServer } from "../services/server-guard.js";
+import { acquireSyncLock, releaseSyncLock } from "@wpdev/sync-engine";
 import { cmdThemeBuild } from "./theme-build.js";
 
 export type PushThemeOptions = {
@@ -28,7 +32,9 @@ export async function cmdPushTheme(
   options: PushThemeOptions,
 ): Promise<void> {
   const remote = getRemoteEnv(loaded.config, env);
-  const { deployDir, slug } = resolveThemePaths(loaded);
+  assertRemoteConfigured(env, remote.host);
+  const { deployDir, slug, themeSourcePath } = resolveThemePaths(loaded);
+  const builds = themeHasProductionScript(themeSourcePath);
 
   if (env === "production" && !options.dryRun) {
     const skipConfirm =
@@ -53,9 +59,10 @@ export async function cmdPushTheme(
   }
 
   // Build before dry-run too so Preview matches the tree Start will push.
-  if (options.build) {
+  // Themes without an npm production script are copied as they are.
+  if (options.build && builds) {
     await cmdThemeBuild(loaded, { quiet: true });
-  } else if (!options.skipBuildCheck && !options.dryRun) {
+  } else if (!options.skipBuildCheck && !options.dryRun && builds) {
     const check = checkThemeBuildArtifacts(deployDir);
     if (!check.ok) {
       console.error(check.issues.join("\n"));
@@ -74,6 +81,8 @@ export async function cmdPushTheme(
   }
 
   logInfo(`push theme ${env}: connect ssh ${remote.user}@${remote.host}`);
+  const syncLock = options.dryRun ? null : acquireSyncLock(loaded.config.project, `push-theme:${env}`);
+  try {
   const ssh = await connectSsh(remote);
   try {
     await assertRemotePathSafe(ssh, remote.path, env);
@@ -85,14 +94,32 @@ export async function cmdPushTheme(
     }
 
     const target = remoteThemePath(remoteWp.path, slug);
+    const guard = options.dryRun
+      ? null
+      : await holdServer({
+          remote,
+          configDir: loaded.configDir,
+          project: loaded.config.project,
+          env,
+          wpPath: remoteWp.path,
+          op: "push",
+          write: true,
+          ssh,
+        });
     logInfo(`push theme ${env}: rsync ${deployDir} → ${target}`);
     // Dispose control SSH before host rsync (idle node-ssh must not crash mid-transfer).
     ssh.dispose();
 
-    await rsyncPushToPath(remote, deployDir, target, {
-      dryRun: options.dryRun,
-      excludes: [...SAFE_SYNC_EXCLUDES, "node_modules", "**/node_modules"],
-    });
+    let themeOk = false;
+    try {
+      await rsyncPushToPath(remote, deployDir, target, {
+        dryRun: options.dryRun,
+        excludes: [...SAFE_SYNC_EXCLUDES, "node_modules", "**/node_modules"],
+      });
+      themeOk = !options.dryRun;
+    } finally {
+      if (guard) await guard.complete(themeOk ? "wrote" : "drop");
+    }
 
     if (!options.dryRun) {
       console.error(
@@ -102,5 +129,8 @@ export async function cmdPushTheme(
     }
   } finally {
     ssh.dispose();
+  }
+  } finally {
+    if (syncLock) releaseSyncLock(syncLock);
   }
 }

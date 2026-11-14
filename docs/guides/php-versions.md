@@ -10,11 +10,11 @@ This list is maintained in WP-dev (not editable in the UI). It tracks [PHP suppo
 
 ## Admin UI
 
-**WP-dev Local:** Advanced → PHP (under This computer). Detect shows the running version. A version list and Apply appear only when this computer owns the runtime (local Docker). Apply restarts that stack.
+**WP-dev Local:** Setup → PHP versions. Detect shows the running version. A version list and Apply appear only when this computer owns the runtime (local Docker). Apply restarts that stack.
 
 **WP-dev Cloud:** Setup, next to the environment you have open. Three outcomes:
 
-1. **Internal lab** — one PHP for every site on that shared lab. Apply recreates the lab WordPress container.
+1. **Internal lab** — each managed site has its own WordPress, database, and PHP image. Apply recreates that site's container. A site still on the old shared lab (SSH port 2222) still shares that one PHP until managed staging is created again.
 2. **Existing selector** — the host already has a writable `.php-version` or an htaccess `AddHandler`. The change is that environment only. Production asks for the site name.
 3. **Anything else** — the detected version, and a note to change PHP in the hosting panel. There is no dropdown.
 

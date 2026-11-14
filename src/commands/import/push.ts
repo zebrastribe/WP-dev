@@ -21,7 +21,7 @@ export async function cmdImportPush(
     throw new Error(
       "staging in wp-dev.config.json is still a placeholder (staging.example.invalid).\n\n" +
         "Configure a real staging server before import push staging:\n" +
-        "  1. wp-dev simply setup-staging-dns timework.dk   (Simply DNS + config hints)\n" +
+        "  1. wp-dev simply setup-staging-dns <domain>   (Simply DNS + config hints)\n" +
         "  2. Or edit staging.host / staging.path / staging.url / identityFile manually\n" +
         "  3. Verify: wp-dev doctor staging\n\n" +
         "See WP-dev/content-recovery-workspace/DEPLOY.md",

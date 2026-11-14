@@ -43,6 +43,7 @@ import { pullExcludePatterns } from "../services/sync-excludes.js";
 import { assertHostSyncTools } from "../utils/host-prereq.js";
 import { confirmRemoteTarget } from "../utils/confirm.js";
 import { acquireSyncLock, releaseSyncLock } from "@wpdev/sync-engine";
+import { holdServer } from "../services/server-guard.js";
 
 export type PullOptions = {
   dryRun: boolean;
@@ -130,6 +131,8 @@ export async function cmdPull(
   const tempId = registerTempDir(loaded, tmpDir, `pull-${env}`);
   const localDump = join(tmpDir, "dump.sql");
   let wpPath = remote.path;
+  let guard: Awaited<ReturnType<typeof holdServer>> | null = null;
+  let pullOk = false;
   try {
     const ssh = await connectSsh(remote);
     try {
@@ -140,6 +143,16 @@ export async function cmdPull(
       if (wpPath !== remote.path) {
         logInfo(`pull ${env}: using remote wp path ${wpPath} (configured: ${remote.path})`);
       }
+      guard = await holdServer({
+        remote,
+        configDir,
+        project: config.project,
+        env,
+        wpPath,
+        op: "pull",
+        write: false,
+        ssh,
+      });
 
       const remoteDump = `/tmp/wp-dev-pull-${Date.now()}.sql`;
       logInfo(`pull ${env}: remote wp db export`);
@@ -216,7 +229,9 @@ export async function cmdPull(
         throw syncErr;
       }
     });
+    pullOk = true;
   } finally {
+    if (guard) await guard.complete(pullOk ? "copied" : "drop");
     unregisterTempDir(loaded.configDir, tempId);
     rmSync(tmpDir, { recursive: true, force: true });
   }

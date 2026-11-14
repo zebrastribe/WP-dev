@@ -2,13 +2,12 @@
 
 Full documentation: [docs/README.md](docs/README.md) · [Command reference](docs/reference/commands.md)
 
-## macOS first run
+## First run
 
 ```bash
 git clone https://github.com/zebrastribe/WP-dev.git
 cd WP-dev
-npm run quickstart
-# wizard opens at http://localhost:8888/admin/ — choose "Sync from my server (SSH only)"
+npm start
 ```
 
 SSH key (one-time on Mac):

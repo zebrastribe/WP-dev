@@ -172,4 +172,26 @@ describe("theme-build chown", () => {
     const chownedPaths = chownCalls.map((c: unknown[]) => String(c[1]?.[2] ?? ""));
     expect(chownedPaths.some((p) => p.endsWith("/theme"))).toBe(true);
   });
+
+  it("skips npm when the theme has no production script", async () => {
+    writeFileSync(join(themeDir, "package.json"), "{}");
+    mkdirSync(join(themeDir, "theme"), { recursive: true });
+    writeFileSync(join(themeDir, "theme", "style.css"), "/* Theme Name: Test */");
+
+    const { cmdThemeBuild } = await import("../src/commands/theme-build.js");
+    const loaded = {
+      configDir: tempDir,
+      config: {
+        project: "test",
+        local: { path: tempDir, wpRoot: tempDir, themePath: themeDir, url: "http://localhost" },
+        staging: { host: "s", user: "u", path: "/p", url: "http://s" },
+        production: { host: "p", user: "u", path: "/p", url: "http://p" },
+      },
+    };
+
+    await cmdThemeBuild(loaded as never, { quiet: true });
+
+    const npmCalls = execaMock.mock.calls.filter((call: unknown[]) => call[0] === "npm");
+    expect(npmCalls).toHaveLength(0);
+  });
 });

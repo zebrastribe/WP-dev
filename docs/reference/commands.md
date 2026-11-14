@@ -124,8 +124,9 @@ npm run wp-dev -- update --preflight
 
 | Script | Description |
 |--------|-------------|
-| `npm run setup` | Prereqs + install + build |
-| `npm run quickstart` | setup + quickstart (macOS-friendly) |
+| `npm start` | One command: first-time install and build, then start WordPress |
+| `npm run setup` | Install and build only |
+| `npm run quickstart` | Same as `npm start` |
 | `npm run check` | Docker, Compose, ssh, rsync |
 | `npm run build` | Build CLI |
 | `npm run admin:build:wp` | Build admin into `wordpress/admin/` |

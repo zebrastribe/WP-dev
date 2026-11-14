@@ -57,13 +57,9 @@ function wpdev_upsert_dotenv_file(string $path, array $updates): void
             $next = $next === '' ? ($line . "\n") : (rtrim($next) . "\n" . $line . "\n");
         }
     }
-    $tmp = $path . '.' . bin2hex(random_bytes(3)) . '.tmp';
-    if (file_put_contents($tmp, $next) === false) {
-        throw new RuntimeException('tmp_write_failed');
-    }
-    if (!rename($tmp, $path)) {
-        @unlink($tmp);
-        throw new RuntimeException('rename_failed');
+    // In-place write. rename() replaces the inode and breaks a file bind mount.
+    if (file_put_contents($path, $next, LOCK_EX) === false) {
+        throw new RuntimeException('write_failed');
     }
     // Secrets: owner + www-data group only (host CLI + admin API). Not world-readable.
     @chmod($path, 0660);
@@ -440,8 +436,53 @@ function wpdev_admin_api_log(string $message): void
  * @return array<string, mixed>
  */
 /**
+ * @return list<string>
+ */
+function wpdev_custom_theme_slugs(string $themesDir): array
+{
+    if (!is_dir($themesDir)) {
+        return [];
+    }
+    $out = [];
+    foreach (scandir($themesDir) ?: [] as $name) {
+        if ($name === '.' || $name === '..') {
+            continue;
+        }
+        if (preg_match('/^twenty(ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|twentyone|twentytwo|twentythree|twentyfour|twentyfive)$/', $name)) {
+            continue;
+        }
+        $path = $themesDir . '/' . $name;
+        if (!is_dir($path)) {
+            continue;
+        }
+        if (is_file($path . '/style.css') || is_file($path . '/theme/style.css')) {
+            $out[] = $name;
+        }
+    }
+    sort($out);
+    return $out;
+}
+
+/** True when the theme defines an npm "production" script. */
+function wpdev_theme_has_production_script(string $themeAbs): bool
+{
+    $candidates = [$themeAbs . '/package.json', dirname($themeAbs) . '/package.json'];
+    foreach ($candidates as $pkg) {
+        if (!is_file($pkg)) {
+            continue;
+        }
+        $raw = json_decode((string) file_get_contents($pkg), true);
+        $script = is_array($raw) ? ($raw['scripts']['production'] ?? null) : null;
+        if (is_string($script) && trim($script) !== '') {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * Theme used by theme-only sync (same defaults as CLI resolveTheme*).
- * @return array{slug: string, name: string, path: string, source: string}
+ * @return array{slug: string, name: string, path: string, source: string, builds: bool}
  */
 function wpdev_resolve_sync_theme(string $configPath, string $wpRoot): array
 {
@@ -468,6 +509,14 @@ function wpdev_resolve_sync_theme(string $configPath, string $wpRoot): array
     if ($slug === '') {
         $slug = 'agency-starter';
         $source = 'default';
+        $themesDir = rtrim($wpRoot, '/') . '/wp-content/themes';
+        if (!is_dir($themesDir . '/' . $slug)) {
+            $custom = wpdev_custom_theme_slugs($themesDir);
+            if (count($custom) === 1) {
+                $slug = $custom[0];
+                $source = 'installed';
+            }
+        }
     }
 
     $absCandidates = [];
@@ -516,6 +565,7 @@ function wpdev_resolve_sync_theme(string $configPath, string $wpRoot): array
         'name' => $name,
         'path' => 'wp-content/themes/' . $slug,
         'source' => $source,
+        'builds' => wpdev_theme_has_production_script($themeAbs),
     ];
 }
 
@@ -1333,20 +1383,9 @@ if ($method === 'POST' && $action === 'save') {
         wpdev_admin_api_log('POST save 500 json_encode');
         exit;
     }
-    $tmp = $configPath . '.' . bin2hex(random_bytes(4)) . '.tmp';
-    $wrote = false;
-    if (file_put_contents($tmp, $encoded) !== false) {
-        if (rename($tmp, $configPath)) {
-            $wrote = true;
-        } else {
-            @unlink($tmp);
-            wpdev_admin_api_log('POST save warn rename_failed; trying direct write');
-        }
-    } else {
-        wpdev_admin_api_log('POST save warn write_tmp_failed; trying direct write');
-    }
+    // In-place write. rename() replaces the inode and breaks the config bind mount.
+    $wrote = file_put_contents($configPath, $encoded, LOCK_EX) !== false;
     if (!$wrote) {
-        if (file_put_contents($configPath, $encoded, LOCK_EX) === false) {
             $perm = @substr(sprintf('%o', @fileperms($configPath)), -4);
             $owner = @fileowner($configPath);
             $group = @filegroup($configPath);
@@ -1366,7 +1405,6 @@ if ($method === 'POST' && $action === 'save') {
                 ' group=' . ($group !== false ? (string)$group : '-')
             );
             exit;
-        }
     }
     $proj = is_string($data['project']) ? $data['project'] : '?';
     wpdev_admin_api_log("POST save 200 ok project={$proj}");

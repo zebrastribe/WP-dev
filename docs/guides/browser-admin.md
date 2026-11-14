@@ -50,7 +50,7 @@ Full site rules do not apply to Theme files.
 
 - Staging/Production backups in the UI default to **database only** (those `.sql` files restore in the browser).
 - Backup types: **Database**, **Content** (`backup --files`), and **Complete** (`backup --complete`) for Dev, Staging, and Production. Complete is best before updates; restore keeps live `wp-config.php`.
-- **Advanced → Restore points** is the longer list / timeline for the same backup store.
+- **Backup → Snapshots** is the list for the same backup store.
 
 ## Security (localhost)
 
@@ -143,9 +143,9 @@ When dogfooding the browser UI:
 - The header shows the project folder. A closed session shows **Unlock admin**; an open session shows **Sign out**.
 - Sync offers Staging → Local, Production → Local, and Local → Staging. Full-site Local → Production is not a button. Preview runs before Start.
 - A Staging host ending in `.invalid` shows “not set up yet” and does not ask you to pin `known_hosts`.
-- Theme files live under Advanced → Copying. They do not replace the database.
-- Backup still restores on the Backup page. Advanced → Restore points is the longer list.
-- Advanced → Terminal is a shell on this computer, not a full-site production push.
+- Theme files are the default on Sync. They do not replace the database. Full site is the other choice.
+- Backup creates a copy and lists snapshots you can restore.
+- This computer → Terminal is a shell on this computer, not a full-site production push.
 - Every UI action still maps to an existing CLI command (`push` / `pull` / `backup` / `doctor` / …)
 
 ## Shared package

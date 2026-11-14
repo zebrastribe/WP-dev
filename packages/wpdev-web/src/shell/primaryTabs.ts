@@ -1,9 +1,9 @@
 export type PrimaryTab = "backup" | "setup" | "sync" | "update" | "advanced";
 
-/** Primary workflow cards. Update is on both WP-dev Local and WP-dev Cloud. */
+/** Primary workflow. The setup id stays so existing #setup links still open Environments. */
 export const PRIMARY_TABS: Array<{ id: PrimaryTab; label: string; hint: string }> = [
-  { id: "setup", label: "Setup", hint: "Local · Staging · Production" },
   { id: "sync", label: "Sync", hint: "Pull · push · scope" },
-  { id: "backup", label: "Backup", hint: "Env · create · restore" },
-  { id: "update", label: "Update", hint: "This site · WordPress" },
+  { id: "backup", label: "Backups", hint: "Snapshots · restore · import" },
+  { id: "update", label: "Updates", hint: "WordPress · plugins · tool" },
+  { id: "setup", label: "Environments", hint: "Local · Staging · Production" },
 ];

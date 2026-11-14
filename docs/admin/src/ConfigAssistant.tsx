@@ -8,8 +8,8 @@ const DEFAULT_JSON = JSON.stringify(EXAMPLE_WP_DEV_CONFIG, null, 2);
 
 export function ConfigAssistant() {
   const { authenticated, requestUnlock } = useAdminAuth();
-  const [raw, setRaw] = useState(DEFAULT_JSON);
-  const [configSource, setConfigSource] = useState<"active" | "example">("example");
+  const [raw, setRaw] = useState("");
+  const [configSource, setConfigSource] = useState<"loading" | "active" | "example">("loading");
   const [providerApiKey, setProviderApiKey] = useState("");
   const [secretSaveMsg, setSecretSaveMsg] = useState<string | null>(null);
   const [savingSecret, setSavingSecret] = useState(false);
@@ -29,6 +29,7 @@ export function ConfigAssistant() {
           `project=${String(activeConfig.project ?? "?")}`,
         );
       } else {
+        setRaw(DEFAULT_JSON);
         setConfigSource("example");
         logAdmin("info", "ConfigAssistant: active config missing, using example defaults");
       }
@@ -126,6 +127,12 @@ export function ConfigAssistant() {
       <span className="mt-0.5 block text-xs text-slate-500">{hint}</span>
     </label>
   );
+
+  if (configSource === "loading") {
+    return (
+      <p className="text-sm text-slate-600 dark:text-slate-400">Loading configuration…</p>
+    );
+  }
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">

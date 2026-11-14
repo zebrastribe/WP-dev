@@ -9,6 +9,7 @@ import {
 import { resolveRemoteWpPath } from "../services/wpcli.js";
 import { assertRemotePathSafe } from "../services/remote-path-safety.js";
 import { logInfo } from "../utils/logger.js";
+import { assertRemoteConfigured } from "../utils/remote-placeholder.js";
 import { runLocalWordpressFileMutation } from "../fs/index.js";
 
 export type PullThemeOptions = {
@@ -21,6 +22,7 @@ export async function cmdPullTheme(
   options: PullThemeOptions,
 ): Promise<void> {
   const remote = getRemoteEnv(loaded.config, env);
+  assertRemoteConfigured(env, remote.host);
   const { deployDir, slug } = resolveThemePaths(loaded);
 
   if (options.dryRun) {

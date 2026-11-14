@@ -142,10 +142,14 @@ vi.mock("../src/utils/sql-dump-prefix.js", () => ({
 
 function mockSafeSshSession() {
   return {
-    exec: vi.fn().mockResolvedValue({
-      code: 0,
-      stdout: "WPDEV_PATH_SAFETY has_wp=1 child_wp=0 markers=",
-      stderr: "",
+    exec: vi.fn().mockImplementation(async (command: string) => {
+      const text = String(command);
+      if (text.includes("GUARD=")) {
+        const action = /ACTION='([a-z]+)'/.exec(text)?.[1] ?? "guard";
+        note(`guard:${action}`);
+        return { code: 0, stdout: "WPDEV_GUARD_OK\nWPDEV_GUARD_GENERATION 0\n", stderr: "" };
+      }
+      return { code: 0, stdout: "WPDEV_PATH_SAFETY has_wp=1 child_wp=0 markers=", stderr: "" };
     }),
     getFile: vi.fn().mockImplementation(async (_remote: string, local: string) => {
       note("ssh.getFile");
@@ -244,6 +248,7 @@ describe("golden pull order (P1.7)", () => {
       return i;
     };
 
+    expect(idx("guard:acquire")).toBeLessThan(idx("wpRemoteDbExport"));
     expect(idx("wpLocalDbExport")).toBeLessThan(idx("wpRemoteDbExport"));
     expect(idx("wpRemoteDbExport")).toBeLessThan(idx("ssh.getFile"));
     expect(idx("ssh.getFile")).toBeLessThan(idx("rsyncPull"));
@@ -251,6 +256,8 @@ describe("golden pull order (P1.7)", () => {
     expect(idx("wpLocalDbImport")).toBeLessThan(idx("wpLocalSearchReplace"));
     expect(idx("wpLocalSearchReplace")).toBeLessThan(idx("wpLocalForceSiteUrls"));
     expect(idx("wpLocalForceSiteUrls")).toBeLessThan(idx("verifyLocalSiteUrls"));
+    expect(idx("verifyLocalSiteUrls")).toBeLessThan(idx("guard:release"));
+    expect(steps).not.toContain("guard:bump");
   });
 
   it("§24: on post-rsync failure with pre-pull backup, rolls back local DB then rethrows", async () => {
@@ -272,6 +279,8 @@ describe("golden pull order (P1.7)", () => {
     expect(steps.indexOf("rsyncPull")).toBeLessThan(steps.indexOf("wpLocalDbImport"));
     expect(steps.indexOf("wpLocalDbImport")).toBeLessThan(steps.indexOf("wpLocalDbImportRollback"));
     expect(steps).not.toContain("verifyLocalSiteUrls");
+    expect(steps).toContain("guard:release");
+    expect(steps).not.toContain("guard:bump");
   });
 });
 
@@ -337,6 +346,7 @@ describe("golden push order (P1.7)", () => {
       return i;
     };
 
+    expect(idx("guard:acquire")).toBeLessThan(idx("wpRemoteDbExport"));
     expect(idx("wpRemoteDbExport")).toBeLessThan(idx("ssh.getFile"));
     expect(idx("ssh.getFile")).toBeLessThan(idx("rsyncPush"));
     expect(idx("rsyncPush")).toBeLessThan(idx("wpLocalDbExport"));
@@ -345,6 +355,8 @@ describe("golden push order (P1.7)", () => {
     expect(idx("wpRemoteDbImport")).toBeLessThan(idx("wpRemoteSearchReplace"));
     expect(idx("wpRemoteSearchReplace")).toBeLessThan(idx("wpRemoteForceSiteUrls"));
     expect(idx("wpRemoteForceSiteUrls")).toBeLessThan(idx("verifyRemoteSiteUrls"));
+    expect(idx("verifyRemoteSiteUrls")).toBeLessThan(idx("guard:bump"));
+    expect(idx("guard:bump")).toBeLessThan(idx("guard:release"));
   });
 
   it("§24: on remote import failure, rolls back remote DB from pre-push backup then rethrows", async () => {
@@ -370,5 +382,7 @@ describe("golden push order (P1.7)", () => {
     expect(steps.indexOf("rsyncPush")).toBeLessThan(steps.indexOf("wpRemoteDbImport"));
     expect(steps.indexOf("wpRemoteDbImport")).toBeLessThan(steps.indexOf("wpRemoteDbImportRollback"));
     expect(steps).not.toContain("verifyRemoteSiteUrls");
+    expect(steps).toContain("guard:release");
+    expect(steps).not.toContain("guard:bump");
   });
 });

@@ -67,16 +67,29 @@ describe("Wizard step flow", () => {
     await user.click(await screen.findByRole("radio", { name: /Connect Production and Staging/i }));
     await screen.findByRole("button", { name: "Production" });
     await user.click(screen.getAllByRole("button", { name: "Next →" }).at(-1)!);
-    expect(await screen.findByText(/Advanced → Terminal/i)).toBeTruthy();
+    expect(await screen.findByText(/Dev Tools → Terminal/i)).toBeTruthy();
     expect(screen.queryByText("Browser terminal (optional)")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Staging" }));
-    await user.click(screen.getByRole("checkbox", { name: /I have a real staging server/i }));
+    expect(screen.getByRole("checkbox", { name: "Localhost lab" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "My own server" })).toBeTruthy();
 
-    expect(screen.getByRole("button", { name: "Run staging check" })).toBeTruthy();
-    expect(screen.getByText("Individual checks")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Apply HTTP auth on staging" })).toBeTruthy();
-    expect(screen.getByText(/Required for push staging: staging\.db settings/i)).toBeTruthy();
+    await user.click(screen.getByRole("checkbox", { name: "Localhost lab" }));
+    expect(screen.getByText(/127\.0\.0\.1:18080/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Run staging check" })).toBeNull();
+
+    await user.click(screen.getByRole("checkbox", { name: "My own server" }));
+    expect(screen.getByText(/127\.0\.0\.1:18080/)).toBeTruthy();
+    expect(screen.getByText("Staging uses")).toBeTruthy();
+
+    const check = screen.getByRole("button", { name: "Check connection" });
+    expect(check).toHaveProperty("disabled", true);
+    expect(screen.getByText(/Enter host, user, path, and URL/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Database" })).toBeTruthy();
+    expect(screen.queryByText("Individual checks")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Run readiness check" })).toBeNull();
+    expect(screen.queryByText(/Ready — click the button/)).toBeNull();
+    expect(screen.queryByDisplayValue("staging.example.invalid")).toBeNull();
     expect(screen.queryByText("Browser terminal (optional)")).toBeNull();
   });
 });

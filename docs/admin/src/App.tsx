@@ -8,13 +8,16 @@ import {
   type PrimaryTab,
 } from "@wpdev/web";
 import { AdminAuthBar } from "./AdminAuthBar";
-import { loadProjectFolder } from "./api";
+import { apiPhpUrl, loadProjectFolder } from "./api";
+import { buildAdminApiHeaders } from "./adminAuthState";
 import { LocalSiteUpdate } from "./LocalSiteUpdate";
 import { logAdmin } from "./adminLog";
 
 /** Thin Vite shell: auth and LocalAdapter host wiring via `@wpdev/web-host`. */
 export default function App() {
-  const [tab, setTab] = useState<PrimaryTab>("setup");
+  const [tab, setTab] = useState<PrimaryTab>("sync");
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [dockerUp, setDockerUp] = useState<boolean | null>(null);
   const [projectFolder, setProjectFolder] = useState("");
 
   useEffect(() => {
@@ -31,6 +34,37 @@ export default function App() {
     });
   }, []);
 
+  useEffect(() => {
+    let stop = false;
+    const tick = () => {
+      void fetch(apiPhpUrl("services"), {
+        credentials: "same-origin",
+        headers: buildAdminApiHeaders(),
+      })
+        .then((res) => res.json())
+        .then((data: { registry?: { services?: { status?: string; health?: string }[] } | null }) => {
+          if (stop) return;
+          const services = data.registry?.services ?? [];
+          if (services.length === 0) {
+            setDockerUp(null);
+            return;
+          }
+          setDockerUp(
+            services.some((row) => row.status === "running" || row.health === "healthy" || row.health === "ok"),
+          );
+        })
+        .catch(() => {
+          if (!stop) setDockerUp(null);
+        });
+    };
+    tick();
+    const id = window.setInterval(tick, 8000);
+    return () => {
+      stop = true;
+      window.clearInterval(id);
+    };
+  }, []);
+
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       <header className="border-b border-slate-200 bg-white px-4 py-3 shadow-sm">
@@ -45,14 +79,22 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setTab("advanced")}
+                onClick={() => setToolsOpen(true)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <span className={dockerUp ? "text-emerald-700" : "text-slate-400"}>●</span>{" "}
+                {dockerUp === true ? "Docker running" : dockerUp === false ? "Docker stopped" : "Docker"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setToolsOpen(true)}
                 className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${
-                  tab === "advanced"
+                  toolsOpen
                     ? "border-brand-600 bg-brand-50 text-brand-700"
                     : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                 }`}
               >
-                Advanced
+                Dev Tools
               </button>
               <AdminAuthBar />
             </div>
@@ -87,7 +129,25 @@ export default function App() {
             {tab === "setup" && <SetupStagingPage />}
             {tab === "sync" && <SyncPage />}
             {tab === "update" && <LocalSiteUpdate />}
-            {tab === "advanced" && <AdvancedPage />}
+            {toolsOpen ? (
+              <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/30" onClick={() => setToolsOpen(false)}>
+                <div
+                  className="h-full w-full max-w-3xl overflow-auto bg-slate-50 p-4 shadow-xl sm:p-6"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <div className="mb-3 flex justify-end">
+                    <button
+                      type="button"
+                      className="text-sm font-semibold text-slate-600"
+                      onClick={() => setToolsOpen(false)}
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <AdvancedPage />
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       </main>

@@ -77,11 +77,13 @@ vi.mock("../src/utils/sql-dump-prefix.js", () => ({
 
 function mockSafeSshSession() {
   return {
-    exec: vi.fn().mockResolvedValue({
+    exec: vi.fn().mockImplementation(async (command: string) => ({
       code: 0,
-      stdout: "WPDEV_PATH_SAFETY has_wp=1 child_wp=0 markers=",
+      stdout: String(command).includes("GUARD=")
+        ? "WPDEV_GUARD_OK\nWPDEV_GUARD_GENERATION 0\n"
+        : "WPDEV_PATH_SAFETY has_wp=1 child_wp=0 markers=",
       stderr: "",
-    }),
+    })),
     getFile: vi.fn().mockImplementation((_remote: string, local: string) => {
       writeFileSync(local, "-- wp-dev dump\nINSERT INTO `wp_options`");
     }),

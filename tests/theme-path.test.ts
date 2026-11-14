@@ -83,6 +83,39 @@ describe("theme-path", () => {
     expect(resolveThemeDeployDir(source)).toBe(source);
   });
 
+  it("uses the only installed site theme when agency-starter is absent", () => {
+    const root = mkdtempSync(join(tmpdir(), "wpdev-installed-"));
+    tempDirs.push(root);
+    mkdirSync(join(root, "wordpress/wp-content/themes/stribe"), { recursive: true });
+    mkdirSync(join(root, "wordpress/wp-content/themes/twentytwentyfive"), { recursive: true });
+    mkdirSync(join(root, "wordpress/wp-content/themes/twentyeighteen"), { recursive: true });
+    writeFileSync(join(root, "wordpress/wp-content/themes/stribe/style.css"), "/* Theme Name: Stribe */\n", "utf8");
+    writeFileSync(
+      join(root, "wordpress/wp-content/themes/twentytwentyfive/style.css"),
+      "/* Theme Name: Twenty Twenty-Five */\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(root, "wordpress/wp-content/themes/twentyeighteen/style.css"),
+      "/* Theme Name: Twenty Eighteen */\n",
+      "utf8",
+    );
+    const loaded = makeLoaded(root);
+    const paths = resolveThemePaths(loaded);
+    expect(paths.slug).toBe("stribe");
+    expect(paths.deployDir).toBe(join(root, "wordpress/wp-content/themes/stribe"));
+  });
+
+  it("refuses to guess when more than one site theme is installed", () => {
+    const root = mkdtempSync(join(tmpdir(), "wpdev-two-themes-"));
+    tempDirs.push(root);
+    for (const name of ["stribe", "other"]) {
+      mkdirSync(join(root, "wordpress/wp-content/themes", name), { recursive: true });
+      writeFileSync(join(root, "wordpress/wp-content/themes", name, "style.css"), "/* Theme Name: X */\n", "utf8");
+    }
+    expect(() => resolveThemePaths(makeLoaded(root))).toThrow(/Several themes are installed \(other, stribe\)/);
+  });
+
   it("uses configured themeSlug override", () => {
     const root = mkdtempSync(join(tmpdir(), "wpdev-slug-"));
     tempDirs.push(root);

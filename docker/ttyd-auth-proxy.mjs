@@ -13,6 +13,7 @@
  */
 
 import http from "node:http";
+import { hostIsLoopback } from "./loopback-host.mjs";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -114,10 +115,11 @@ function validateOrigin(origin, requestHost) {
   try {
     const url = new URL(origin);
 
-    // Same-origin to this proxy as the browser sees it (Host header).
-    if (requestHost) {
-      const hostOnly = String(requestHost).split(",")[0].trim(); // strip extras
-      if (hostOnly && url.host === hostOnly) {
+    // Same-origin only when the browser is on this machine.
+    // A rebinding name that matches Host and Origin is not loopback.
+    if (requestHost && hostIsLoopback(requestHost) && hostIsLoopback(url.host)) {
+      const hostOnly = String(requestHost).split(",")[0].trim();
+      if (hostOnly && url.host.toLowerCase() === hostOnly.toLowerCase()) {
         return true;
       }
     }

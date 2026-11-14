@@ -27,7 +27,9 @@ import {
 import { detectTablePrefixFromSqlDump } from "../utils/sql-dump-prefix.js";
 import { assertValidSqlDump } from "../utils/sql-dump-validate.js";
 import { confirmRemoteTarget } from "../utils/confirm.js";
+import { assertRemoteConfigured } from "../utils/remote-placeholder.js";
 import { acquireSyncLock, releaseSyncLock } from "@wpdev/sync-engine";
+import { holdServer } from "../services/server-guard.js";
 import { logInfo } from "../utils/logger.js";
 import { posixShellQuote, remoteRmFile, remoteRmRf } from "../utils/shell-quote.js";
 import { runLocalWordpressFileMutation } from "../fs/index.js";
@@ -69,8 +71,35 @@ function detectArchiveKind(extractDir: string): ArchiveKind {
   );
 }
 
+/** Refuse archives that would write outside the extract directory. */
+export async function assertSafeArchive(archivePath: string): Promise<void> {
+  const listed = await execa("tar", ["-tzf", archivePath], { reject: false });
+  if (listed.exitCode !== 0) {
+    throw new Error("Could not read the backup archive.");
+  }
+  for (const raw of (listed.stdout ?? "").split("\n")) {
+    const name = raw.trim();
+    if (!name) continue;
+    if (name.startsWith("/") || name.split("/").includes("..")) {
+      throw new Error("The backup archive contains a path that cannot be restored.");
+    }
+  }
+  const verbose = await execa("tar", ["-tvzf", archivePath], { reject: false });
+  if (verbose.exitCode !== 0) {
+    throw new Error("Could not read the backup archive.");
+  }
+  for (const line of (verbose.stdout ?? "").split("\n")) {
+    if (!line) continue;
+    const kind = line[0];
+    if (kind === "l" || kind === "h") {
+      throw new Error("The backup archive contains a link that cannot be restored.");
+    }
+  }
+}
+
 async function extractArchiveLocal(archivePath: string, destDir: string): Promise<void> {
-  await execa("tar", ["-xzf", archivePath, "-C", destDir], { reject: true });
+  await assertSafeArchive(archivePath);
+  await execa("tar", ["--no-same-owner", "-xzf", archivePath, "-C", destDir], { reject: true });
 }
 
 /**
@@ -183,10 +212,22 @@ async function restoreRemoteArchive(
   const remotePreDump = remotePreRestoreDumpPath(remoteWork);
   const remoteDbSql = remoteExtractDbPath(remoteWork);
   let filesSynced = false;
+  let guard: Awaited<ReturnType<typeof holdServer>> | null = null;
+  let restoreOk = false;
 
   try {
     await assertRemotePathSafe(ssh, remote.path, env);
     const wpPath = await assertRemoteWpInstalled(ssh, remote.path);
+    guard = await holdServer({
+      remote,
+      configDir,
+      project: config.project,
+      env,
+      wpPath,
+      op: "restore",
+      write: true,
+      ssh,
+    });
     const wpQ = posixShellQuote(wpPath);
 
     await assertRemoteFreeSpace(ssh, "/tmp", DISK_NEED.dbBackupRemoteTmp, `restore ${env}`);
@@ -275,6 +316,7 @@ async function restoreRemoteArchive(
     }
 
     await ssh.exec(remoteRmRf(remoteWork));
+    restoreOk = true;
     return kind;
   } catch (e) {
     if (!filesSynced) {
@@ -291,6 +333,7 @@ async function restoreRemoteArchive(
     }
     throw e;
   } finally {
+    if (guard) await guard.complete(restoreOk ? "wrote" : "drop");
     ssh.dispose();
   }
 }
@@ -302,6 +345,9 @@ export async function cmdRestore(
   opts: RestoreOptions = {},
 ): Promise<void> {
   const { config, configDir } = loaded;
+  if (env !== "local") {
+    assertRemoteConfigured(env, getRemoteEnv(config, env).host);
+  }
   const resolvedFile = assertRestoreBackupPath(config.project, env, file);
   const isArchive = resolvedFile.endsWith(".tar.gz");
 
@@ -391,9 +437,21 @@ export async function cmdRestore(
     const ssh = await connectSsh(remote);
     const remoteImport = `/tmp/wp-dev-restore-${Date.now()}.sql`;
     const remotePreDump = `/tmp/wp-dev-pre-restore-${Date.now()}.sql`;
+    let guard: Awaited<ReturnType<typeof holdServer>> | null = null;
+    let restoreOk = false;
     try {
       await assertRemotePathSafe(ssh, remote.path, env);
       const wpPath = await assertRemoteWpInstalled(ssh, remote.path);
+      guard = await holdServer({
+        remote,
+        configDir,
+        project: config.project,
+        env,
+        wpPath,
+        op: "restore",
+        write: true,
+        ssh,
+      });
       await assertRemoteFreeSpace(ssh, "/tmp", DISK_NEED.dbBackupRemoteTmp, `restore ${env}`);
 
       logInfo(`restore ${env}: pre-restore remote db backup -> ${preRestore}`);
@@ -436,7 +494,9 @@ export async function cmdRestore(
           /* best-effort */
         }
       }
+      restoreOk = true;
     } finally {
+      if (guard) await guard.complete(restoreOk ? "wrote" : "drop");
       ssh.dispose();
     }
 

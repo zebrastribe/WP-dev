@@ -9,9 +9,11 @@ import { pickChildEnv } from "../../utils/child-env.js";
 export async function cmdImportIngest(loaded: LoadedConfig): Promise<void> {
   const apiDir = join(loaded.configDir, "content-recovery-workspace", "api");
   const script = join(apiDir, "cli-ingest.php");
+  const besideProject = join(loaded.configDir, "..", "knowledge-base");
+  const insideProject = join(loaded.configDir, "content-recovery-workspace", "knowledge-base");
   const kbPath =
     loaded.config.importWorkspace?.knowledgeBasePath ??
-    join(loaded.configDir, "..", "knowledge-base");
+    (existsSync(besideProject) ? besideProject : insideProject);
 
   const env = pickChildEnv({
     WPDEV_PROJECT: loaded.config.project,

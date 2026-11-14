@@ -6,6 +6,7 @@ import type { LoadedConfig } from "../config/load.js";
 import { resolveFromConfigDir } from "../config/load.js";
 import { getRemoteEnv, type RemoteEnvName } from "../config/schema.js";
 import { connectSsh } from "../services/ssh.js";
+import { assertRemoteConfigured } from "../utils/remote-placeholder.js";
 import { assertRemotePathSafe } from "../services/remote-path-safety.js";
 import {
   chownBackupArtifact,
@@ -72,6 +73,9 @@ export async function cmdBackup(
   env: BackupTarget,
   options: BackupOptions = {},
 ): Promise<void> {
+  if (env !== "local") {
+    assertRemoteConfigured(env, getRemoteEnv(loaded.config, env).host);
+  }
   const syncLock = acquireSyncLock(loaded.config.project, `backup:${env}`);
   try {
     if (options.complete) {

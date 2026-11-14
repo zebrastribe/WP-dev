@@ -1,9 +1,9 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect as netConnect } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { LoadedConfig } from "../config/load.js";
 import { logInfo } from "../utils/logger.js";
 import {
@@ -25,6 +25,8 @@ export type CompanionRecord = {
   site: string;
   admin: string;
   wpPort: number;
+  /** Public production URL from this project's config. Cloud uses it to tell locals apart. */
+  productionUrl?: string;
   updatedAt: string;
 };
 
@@ -49,7 +51,11 @@ function readRecord(path: string): CompanionRecord | null {
     const data = JSON.parse(readFileSync(path, "utf8")) as Partial<CompanionRecord>;
     if (!data.project || !data.site || !data.admin || !data.configDir) return null;
     if (!Number.isFinite(data.wpPort) || (data.wpPort ?? 0) <= 0) return null;
-    return data as CompanionRecord;
+    const record = data as CompanionRecord;
+    if (typeof data.productionUrl !== "string" || !data.productionUrl.trim()) {
+      delete record.productionUrl;
+    }
+    return record;
   } catch {
     return null;
   }
@@ -165,16 +171,140 @@ export function startCompanionBeacon(port = companionBeaconPort()): Promise<Serv
   });
 }
 
+/** Built CLI the beacon should keep running. Dev `tsx` entry points are not used for the service. */
+export function companionCliScript(): string | null {
+  const entry = process.argv[1];
+  if (!entry) return null;
+  const candidates = [
+    entry.endsWith("/cli.js") || entry.endsWith("\\cli.js") ? entry : "",
+    join(dirname(entry), "..", "dist", "cli.js"),
+    join(dirname(entry), "dist", "cli.js"),
+  ].filter(Boolean);
+  return candidates.find((path) => existsSync(path)) ?? null;
+}
+
+function quoteExecArg(value: string): string {
+  return `"${value.replace(/"/g, '\\"')}"`;
+}
+
+/** User service text. Docker restarts WordPress; this restarts the beacon the same way. */
+export function systemdUnitText(node: string, script: string): string {
+  return `[Unit]
+Description=WP-dev companion beacon
+After=default.target
+
+[Service]
+ExecStart=${quoteExecArg(node)} ${quoteExecArg(script)} companion serve
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+`;
+}
+
+export function launchdPlist(node: string, script: string): string {
+  const esc = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.wp-dev.companion</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${esc(node)}</string>
+    <string>${esc(script)}</string>
+    <string>companion</string>
+    <string>serve</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+</dict>
+</plist>
+`;
+}
+
+function runQuiet(command: string, args: string[]): boolean {
+  try {
+    return spawnSync(command, args, { stdio: "ignore" }).status === 0;
+  } catch {
+    return false;
+  }
+}
+
+function companionServiceDir(): string {
+  if (process.platform === "darwin") {
+    return join(homedir(), "Library", "LaunchAgents");
+  }
+  const configHome = process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
+  return join(configHome, "systemd", "user");
+}
+
+/** A reboot service is installed only when the operator asks for one. */
+export function companionKeepaliveEnabled(): boolean {
+  return process.env.WPDEV_COMPANION_KEEPALIVE === "1" && process.env.WPDEV_COMPANION_BEACON !== "off";
+}
+
+/** Installs a user service that brings the beacon back after reboot. Does not restart a healthy beacon. */
+export function syncCompanionKeepalive(): void {
+  if (!companionKeepaliveEnabled()) return;
+  const script = companionCliScript();
+  if (!script) return;
+  const node = process.execPath;
+  if (process.platform === "linux") {
+    const dir = companionServiceDir();
+    const dest = join(dir, "wp-dev-companion.service");
+    const text = systemdUnitText(node, script);
+    let current = "";
+    try {
+      current = readFileSync(dest, "utf8");
+    } catch {
+      current = "";
+    }
+    if (current === text) return;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(dest, text, { mode: 0o644 });
+    runQuiet("systemctl", ["--user", "daemon-reload"]);
+    runQuiet("systemctl", ["--user", "enable", "wp-dev-companion.service"]);
+    return;
+  }
+  if (process.platform === "darwin") {
+    const dir = companionServiceDir();
+    const dest = join(dir, "com.wp-dev.companion.plist");
+    const text = launchdPlist(node, script);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(dest, text, { mode: 0o644 });
+    const uid = process.getuid?.();
+    if (uid != null) {
+      runQuiet("launchctl", ["bootout", `gui/${uid}`, dest]);
+      runQuiet("launchctl", ["bootstrap", `gui/${uid}`, dest]);
+    }
+  }
+}
+
 async function ensureBeaconProcess(): Promise<void> {
   if (process.env.WPDEV_COMPANION_BEACON === "off") return;
   const port = companionBeaconPort();
   if (await readBeaconHealth(port)) return;
-  const entry = process.argv[1];
-  if (!entry) {
+  if (companionKeepaliveEnabled()) {
+    syncCompanionKeepalive();
+    if (process.platform === "linux") {
+      runQuiet("systemctl", ["--user", "restart", "wp-dev-companion.service"]);
+    }
+  }
+  for (let i = 0; i < 30; i++) {
+    if (await readBeaconHealth(port)) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const script = companionCliScript() ?? process.argv[1];
+  if (!script) {
     console.error(`Companion beacon is not running on 127.0.0.1:${port}.`);
     return;
   }
-  const child = spawn(process.execPath, [entry, "companion", "serve"], {
+  const child = spawn(process.execPath, [script, "companion", "serve"], {
     detached: true,
     stdio: "ignore",
     env: process.env,
@@ -197,12 +327,14 @@ export async function publishLocalCompanion(loaded: LoadedConfig): Promise<void>
     logInfo("companion: skipped publish, docker/.env has no WP_PORT");
     return;
   }
+  const productionUrl = loaded.config.production?.url?.trim();
   writeCompanionRecord({
     project: loaded.config.project,
     configDir: loaded.configDir,
     site: access.site,
     admin: access.admin,
     wpPort,
+    ...(productionUrl ? { productionUrl } : {}),
     updatedAt: new Date().toISOString(),
   });
   await ensureBeaconProcess();

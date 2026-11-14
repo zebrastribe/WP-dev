@@ -11,6 +11,27 @@ const ENV_LABEL: Record<EnvName, string> = {
   production: "Production",
 };
 
+function snapshotTitle(path: string): { when: string; name: string } {
+  const name = path.split("/").pop() ?? path;
+  const stamp = name.match(/(20\d{2})[-_](\d{2})[-_](\d{2})(?:[-_T ](\d{2})[-_]?(\d{2}))?/);
+  if (!stamp) return { when: name, name };
+  const when = new Date(
+    Number(stamp[1]),
+    Number(stamp[2]) - 1,
+    Number(stamp[3]),
+    stamp[4] ? Number(stamp[4]) : 0,
+    stamp[5] ? Number(stamp[5]) : 0,
+  );
+  if (Number.isNaN(when.getTime())) return { when: name, name };
+  return {
+    when: when.toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: stamp[4] ? "short" : undefined,
+    }),
+    name,
+  };
+}
+
 function backupPathMatchesEnv(path: string, env: EnvName): boolean {
   // Paths look like ~/.wp-dev/backups/<project>/<env>/...
   return /(?:^|\/)\.wp-dev\/backups\/[^/]+\/([^/]+)\//.test(path)
@@ -18,11 +39,21 @@ function backupPathMatchesEnv(path: string, env: EnvName): boolean {
     : path.includes(`/${env}/`);
 }
 
-export function HistoryRollback() {
+export function HistoryRollback({
+  embedded = false,
+  env: envProp,
+  kind: kindProp,
+}: {
+  /** On the Backup page: follow that page’s environment and type, and do not offer a second create button. */
+  embedded?: boolean;
+  env?: EnvName;
+  kind?: BackupKind;
+} = {}) {
   const { runnerReady, runnerMessage, canRun } = useRunnerSecrets();
-  const [env, setEnv] = useState<EnvName>("local");
-  const [kind, setKind] = useState<BackupKind>("db");
-  const [selectedBackup, setSelectedBackup] = useState("");
+  const [envState, setEnv] = useState<EnvName>(envProp ?? "local");
+  const [kindState, setKind] = useState<BackupKind>(kindProp ?? "db");
+  const env = envProp ?? envState;
+  const kind = kindProp ?? kindState;
   const [productionConfirm, setProductionConfirm] = useState("");
   const [backups, setBackups] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -74,7 +105,6 @@ export function HistoryRollback() {
               .filter((x) => x.length > 0 && x.startsWith("/"))
               .filter((x) => backupPathMatchesEnv(x, listEnv));
             setBackups(parsed);
-            setSelectedBackup("");
           }
           return;
         }
@@ -86,8 +116,8 @@ export function HistoryRollback() {
     }
   };
 
-  const runRestoreWithSafetySnapshot = async () => {
-    if (!selectedBackup) {
+  const runRestoreWithSafetySnapshot = async (file: string) => {
+    if (!file) {
       setOutput("Select a restore point first.");
       return;
     }
@@ -95,7 +125,7 @@ export function HistoryRollback() {
       setOutput("Set terminal auth and runner token first.");
       return;
     }
-    if (!backupPathMatchesEnv(selectedBackup, env)) {
+    if (!backupPathMatchesEnv(file, env)) {
       setOutput(
         `Selected file is not under the ${ENV_LABEL[env]} backup folder. Refresh restore points and pick again.`,
       );
@@ -103,7 +133,7 @@ export function HistoryRollback() {
     }
     if (
       !window.confirm(
-        `Restore ${ENV_LABEL[env]} from:\n${selectedBackup}\n\nThis replaces the current site state. Complete archives keep live wp-config.php. Continue?`,
+        `Restore ${ENV_LABEL[env]} from:\n${file}\n\nThis replaces the current site state. A safety snapshot is taken first. Continue?`,
       )
     ) {
       return;
@@ -159,7 +189,7 @@ export function HistoryRollback() {
     }
     await run("restore_env", {
       env,
-      file: selectedBackup,
+      file,
       confirm: env === "production" ? productionConfirm : env === "staging" ? stagingHost : "",
     });
   };
@@ -167,7 +197,6 @@ export function HistoryRollback() {
   const refreshBackups = async () => {
     const reqId = ++listRequestId.current;
     setLoadingBackups(true);
-    setSelectedBackup("");
     setBackups([]);
     try {
       await run("backup_list", { env, kind }, { listReqId: reqId });
@@ -177,7 +206,6 @@ export function HistoryRollback() {
   };
 
   useEffect(() => {
-    setSelectedBackup("");
     setBackups([]);
     setProductionConfirm("");
     if (!canRun) return;
@@ -187,10 +215,13 @@ export function HistoryRollback() {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-xl font-semibold text-slate-900 dark:text-white">Restore points</h2>
+      <h2 className="text-xl font-semibold text-slate-900 dark:text-white">
+        {embedded ? "Snapshots" : "Restore points"}
+      </h2>
       <p className="text-sm text-slate-600 dark:text-slate-400">
-        Database, content (DB + wp-content), and complete install archives for Local, Staging, and Production.
-        Prefer Complete before updates so you can roll back the whole install.
+        {embedded
+          ? "Backups for the environment and type selected above. Restore replaces that environment. A safety copy is taken first."
+          : "Database, content (DB + wp-content), and complete install archives for Local, Staging, and Production. Prefer Complete before updates so you can roll back the whole install."}
       </p>
 
       <div
@@ -203,6 +234,7 @@ export function HistoryRollback() {
         {runnerMessage || "Loading runner security settings..."}
       </div>
 
+      {embedded ? null : (
       <div className="flex flex-wrap items-center gap-2">
         {(["local", "staging", "production"] as const).map((x) => (
           <button
@@ -240,10 +272,12 @@ export function HistoryRollback() {
           </button>
         </div>
       </div>
+      )}
 
       <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
         <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">Restore point timeline</p>
         <div className="mt-2 flex flex-wrap gap-2">
+          {embedded ? null : (
           <button
             type="button"
             disabled={busy || !canRun}
@@ -252,6 +286,7 @@ export function HistoryRollback() {
           >
             Create restore point now
           </button>
+          )}
           <button
             type="button"
             disabled={busy || !canRun || loadingBackups}
@@ -261,18 +296,40 @@ export function HistoryRollback() {
             {loadingBackups ? "Loading..." : "Refresh restore points"}
           </button>
         </div>
-        <select
-          className="mt-3 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
-          value={selectedBackup}
-          onChange={(e) => setSelectedBackup(e.target.value)}
-        >
-          <option value="">Select a restore point</option>
-          {backups.map((entry) => (
-            <option key={entry} value={entry}>
-              {entry}
-            </option>
-          ))}
-        </select>
+        {backups.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-600 dark:text-slate-400">
+            {loadingBackups ? "Loading snapshots…" : "No snapshots for this environment and type yet."}
+          </p>
+        ) : (
+          <ul className="mt-3 divide-y divide-slate-200 dark:divide-slate-700">
+            {backups.map((entry) => {
+              const title = snapshotTitle(entry);
+              return (
+                <li key={entry} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-900 dark:text-white">{title.when}</p>
+                    <p className="truncate text-xs text-slate-500" title={entry}>
+                      {title.name}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={
+                      busy ||
+                      !canRun ||
+                      !backupPathMatchesEnv(entry, env) ||
+                      (env === "production" && productionConfirm !== "RESTORE_PRODUCTION")
+                    }
+                    onClick={() => void runRestoreWithSafetySnapshot(entry)}
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    Restore to {ENV_LABEL[env]}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
 
       {env === "production" && (
@@ -292,30 +349,14 @@ export function HistoryRollback() {
         </div>
       )}
 
-      <div className="rounded-lg border border-red-300 p-3 dark:border-red-700">
-        <p className="text-xs font-semibold text-red-700 dark:text-red-300">Rollback selected restore point</p>
-        <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-          This replaces current site state in {ENV_LABEL[env]}. A pre-restore safety snapshot is created automatically before restore.
-        </p>
-        <button
-          type="button"
-          disabled={
-            busy ||
-            !canRun ||
-            !selectedBackup ||
-            !backupPathMatchesEnv(selectedBackup, env) ||
-            (env === "production" && productionConfirm !== "RESTORE_PRODUCTION")
-          }
-          onClick={() => void runRestoreWithSafetySnapshot()}
-          className="mt-2 rounded-lg bg-red-600 px-3 py-1.5 text-xs text-white disabled:opacity-50"
-        >
-          {selectedBackup ? `Restore ${ENV_LABEL[env]} now` : "Nothing selected"}
-        </button>
-      </div>
-
-      <pre className="max-h-96 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] dark:border-slate-700 dark:bg-slate-950">
-        {output || "No output yet."}
-      </pre>
+      {output ? (
+        <details className="rounded-lg border border-slate-200 dark:border-slate-700">
+          <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-slate-600">Command output</summary>
+          <pre className="max-h-96 overflow-auto border-t border-slate-200 bg-slate-50 p-3 text-[11px] dark:border-slate-700 dark:bg-slate-950">
+            {output}
+          </pre>
+        </details>
+      ) : null}
     </div>
   );
 }

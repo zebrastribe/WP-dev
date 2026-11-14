@@ -175,7 +175,7 @@ export type LocalStatus = {
   /** Host folder name for this project, such as local-evi. */
   projectFolder?: string;
   /** Theme-only sync target (resolved like CLI; not necessarily WP active theme). */
-  theme?: { slug: string; name: string; path: string; source: string };
+  theme?: { slug: string; name: string; path: string; source: string; builds?: boolean };
 };
 
 export type LocalStatusResponse = { ok: true } & LocalStatus | { ok: false; error: string };
@@ -792,6 +792,7 @@ export function terminalIframeBlockedByHttpsAdmin(): boolean {
 
 export type TerminalAction =
   | "generate_keypair"
+  | "show_host_pubkey"
   | "ssh_test"
   | "wpdev_doctor"
   | "wpdev_pull"

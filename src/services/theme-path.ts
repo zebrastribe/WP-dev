@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { LoadedConfig } from "../config/load.js";
 import { resolveFromConfigDir } from "../config/load.js";
@@ -13,6 +13,25 @@ export type ResolvedThemePaths = {
 
 const DEFAULT_THEME_REL = "wp-content/themes/agency-starter";
 
+/** WordPress default themes. A site theme is chosen only when exactly one other theme is installed. */
+const BUNDLED_THEME =
+  /^twenty(ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|twentyone|twentytwo|twentythree|twentyfour|twentyfive)$/;
+
+function themeHasStyle(dir: string): boolean {
+  return existsSync(join(dir, "style.css")) || existsSync(join(dir, "theme", "style.css"));
+}
+
+/** Installed themes that are not the bundled Twenty* themes. */
+export function listCustomThemes(wpRoot: string): string[] {
+  const themesDir = join(wpRoot, "wp-content", "themes");
+  if (!existsSync(themesDir)) return [];
+  return readdirSync(themesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !BUNDLED_THEME.test(entry.name))
+    .map((entry) => entry.name)
+    .filter((name) => themeHasStyle(join(themesDir, name)))
+    .sort();
+}
+
 /**
  * Optional local.themePath in wp-dev.config.json; else wpRoot/wp-content/themes/agency-starter.
  */
@@ -23,7 +42,18 @@ export function resolveThemeSourcePath(loaded: LoadedConfig): string {
     return resolveFromConfigDir(configDir, configured);
   }
   const wpRoot = resolveFromConfigDir(configDir, config.local.wpRoot);
-  return join(wpRoot, DEFAULT_THEME_REL);
+  const fallback = join(wpRoot, DEFAULT_THEME_REL);
+  if (themeHasStyle(fallback)) return fallback;
+  const custom = listCustomThemes(wpRoot);
+  if (custom.length === 1) return join(wpRoot, "wp-content", "themes", custom[0]!);
+  if (custom.length === 0) {
+    throw new Error(
+      `No theme style.css found under ${fallback}. Set local.themePath in wp-dev.config.json to your theme directory.`,
+    );
+  }
+  throw new Error(
+    `Several themes are installed (${custom.join(", ")}). Set local.themePath in wp-dev.config.json to the one to sync.`,
+  );
 }
 
 /**
@@ -61,6 +91,20 @@ function readSlugFromStyleCss(stylePath: string): string | null {
       .replace(/[^a-z0-9-]/g, "");
   }
   return null;
+}
+
+/** True when the theme source defines an `npm run production` script. */
+export function themeHasProductionScript(themeSourcePath: string): boolean {
+  const packageJson = join(themeSourcePath, "package.json");
+  if (!existsSync(packageJson)) return false;
+  try {
+    const pkg = JSON.parse(readFileSync(packageJson, "utf8")) as {
+      scripts?: { production?: unknown };
+    };
+    return typeof pkg.scripts?.production === "string" && pkg.scripts.production.trim() !== "";
+  } catch {
+    return false;
+  }
 }
 
 export function resolveThemeSlug(

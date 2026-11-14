@@ -2,6 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { getTerminalJobStatus, runTerminalAction } from "./api";
 import { useRunnerSecrets } from "./useRunnerSecrets";
 
+/** Preview may unlock Update only when the dry-run finished and git pull can run. */
+export function previewAllowsUpdate(exitCode: number | null | undefined, output: string): boolean {
+  if (exitCode !== 0) return false;
+  return !output.includes("Not a git repository");
+}
+
 type UpdatePreflightJson = {
   preflight: {
     isGitRepo: boolean;
@@ -106,12 +112,18 @@ export function UpdateTab() {
           }
           setOutput(st.output || "Running…");
           if (st.status === "done") {
-            if (st.exitCode !== 0) {
-              setOutput((prev) => `${prev}\n\nUpdate failed (exit ${st.exitCode ?? 1}).`);
-              if (dryRun) setPreviewOk(false);
-            } else if (dryRun) {
+            const finished = st.output || "";
+            if (dryRun && previewAllowsUpdate(st.exitCode, finished)) {
               setPreviewOk(true);
               setOutput((prev) => `${prev}\n\nPreview OK — you can run Update wp-dev now.`);
+            } else if (dryRun) {
+              setPreviewOk(false);
+              setOutput(
+                (prev) =>
+                  `${prev}\n\n${st.exitCode !== 0 ? `Update failed (exit ${st.exitCode ?? 1}).` : "Preview failed — Update stays locked."}`,
+              );
+            } else if (st.exitCode !== 0) {
+              setOutput((prev) => `${prev}\n\nUpdate failed (exit ${st.exitCode ?? 1}).`);
             }
             return;
           }

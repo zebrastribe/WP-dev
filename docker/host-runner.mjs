@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { gitTokenEnv, safeArg, safeRepoUrl, wpdevPullPushCommand, wpdevPushThemeCommand } from "./runner-sync-gates.mjs";
 import { stripControlChars, sanitizeArgsForLog } from "./runner-log-utils.mjs";
 import { logPathForWorkdir, logDirForWorkdir, LOG_DIR_NAME, LOG_FILE_NAME } from "./runner-log-constants.mjs";
+import { capRunnerOutput } from "./runner-output.mjs";
 
 const PORT = Number(process.env.WPDEV_HOST_RUNNER_PORT || 7683);
 const HOST = process.env.WPDEV_HOST_RUNNER_HOST || "0.0.0.0";
@@ -371,7 +372,7 @@ function startJob(command, extraEnv = {}) {
   const timeout = setTimeout(() => {
     if (job.status === "running") {
       killJobTree(job);
-      job.output = `${job.output}\n[host-runner] job timeout exceeded\n`.slice(-MAX_OUTPUT);
+      job.output = capRunnerOutput(job.output, "\n[host-runner] job timeout exceeded\n", MAX_OUTPUT);
       job.status = "done";
       job.exitCode = 124;
       job.updatedAt = Date.now();
@@ -380,7 +381,7 @@ function startJob(command, extraEnv = {}) {
   job.timeout = timeout;
   const append = (chunk) => {
     const text = Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
-    job.output = (job.output + text).slice(-MAX_OUTPUT);
+    job.output = capRunnerOutput(job.output, text, MAX_OUTPUT);
     job.updatedAt = Date.now();
   };
   child.stdout.on("data", append);
@@ -446,7 +447,7 @@ function cancelJob(id) {
   if (!job || job.status !== "running") return false;
   if (job.timeout) clearTimeout(job.timeout);
   killJobTree(job);
-  job.output = `${job.output}\n[host-runner] cancelled by user\n`.slice(-MAX_OUTPUT);
+  job.output = capRunnerOutput(job.output, "\n[host-runner] cancelled by user\n", MAX_OUTPUT);
   job.status = "done";
   job.exitCode = 130;
   job.updatedAt = Date.now();

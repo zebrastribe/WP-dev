@@ -38,6 +38,7 @@ describe("wp-dev update", () => {
 
   it("cmdUpdate dry-run prints planned steps", async () => {
     const configDir = mkdtempSync(join(tmpdir(), "wp-dev-update-"));
+    await execa("git", ["init"], { cwd: configDir });
     const stderrSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const loaded = {
@@ -50,6 +51,41 @@ describe("wp-dev update", () => {
       expect(out).toContain("git");
       expect(out).toContain(UPDATE_WORDPRESS_SAFETY);
       expect(out).toContain("Pre-flight check");
+    } finally {
+      stderrSpy.mockRestore();
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it("cmdUpdate dry-run refuses when the directory is not a git repo", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "wp-dev-update-dry-nogit-"));
+    const stderrSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const loaded = {
+        configDir,
+        config: minimalWpDevConfig(),
+      } as LoadedConfig;
+      await expect(cmdUpdate(loaded, { dryRun: true })).rejects.toThrow(/Not a git repository/);
+      const out = stderrSpy.mock.calls.map((c) => String(c[0])).join("\n");
+      expect(out).not.toContain("Dry run — would run");
+    } finally {
+      stderrSpy.mockRestore();
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it("cmdUpdate dry-run with --skip-pull succeeds without a git repo", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "wp-dev-update-skip-"));
+    const stderrSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const loaded = {
+        configDir,
+        config: minimalWpDevConfig(),
+      } as LoadedConfig;
+      await cmdUpdate(loaded, { dryRun: true, skipPull: true });
+      const out = stderrSpy.mock.calls.map((c) => String(c[0])).join("\n");
+      expect(out).toContain("Dry run");
+      expect(out).not.toContain("git -c safe.directory=. pull");
     } finally {
       stderrSpy.mockRestore();
       rmSync(configDir, { recursive: true, force: true });

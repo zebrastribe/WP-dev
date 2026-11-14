@@ -12,6 +12,7 @@ import {
   getComposeProjectDir,
   getDockerComposeLeadArgs,
 } from "../services/docker-compose.js";
+import { resolveNetworkEnvForCompose } from "../utils/compose-prerequisites.js";
 
 const LOCAL_WP = "/var/www/html";
 
@@ -32,7 +33,10 @@ async function runInWpCli(loaded: LoadedConfig, script: string) {
     ],
     {
       cwd: projectDir,
-      env: buildComposeEnv(projectDir),
+      env: {
+        ...buildComposeEnv(projectDir),
+        ...resolveNetworkEnvForCompose(loaded),
+      },
       reject: false,
       all: false,
     },

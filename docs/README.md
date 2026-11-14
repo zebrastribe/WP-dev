@@ -6,7 +6,7 @@ Welcome. This is the full manual for [WP-dev](../README.md). The [README](../REA
 
 | I want to… | Start here |
 |------------|------------|
-| Install WP-dev and open my first site | [Getting started](./getting-started/installation.md) → [First project](./getting-started/first-project.md) |
+| Install WP-dev and open my first site | `npm start`, then [Getting started](./getting-started/installation.md) |
 | Connect SSH and pull a live site | [SSH setup](./getting-started/ssh.md) → [Syncing guide](./guides/syncing.md) |
 | Fix something that broke | [Troubleshooting](./troubleshooting/index.md) |
 | Look up a command | [Command reference](./reference/commands.md) |

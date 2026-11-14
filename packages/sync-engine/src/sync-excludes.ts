@@ -7,6 +7,7 @@ export const SAFE_SYNC_EXCLUDES = [
   "wp-content/uploads/cache",
   ".DS_Store",
   ".htpasswd",
+  ".wpdev-guard",
 ] as const;
 
 /** On by default for push; user can disable via sync.disabledRecommended. */

@@ -17,6 +17,7 @@ import { componentFromFields, findLocalComponent, planLocalDeploy, readDeployedS
 import { connectSsh } from "../services/ssh.js";
 import { assertRemoteConfigured } from "../utils/remote-placeholder.js";
 import { logInfo } from "../utils/logger.js";
+import { holdServer } from "../services/server-guard.js";
 
 const ARCHIVE_LIMIT = 200 * 1024 * 1024;
 
@@ -126,6 +127,17 @@ export async function cmdDeployRepo(
   const remoteZip = `/tmp/wpdev-repo-${randomBytes(8).toString("hex")}.zip`;
   writeFileSync(localZip, bytes, { mode: 0o600 });
   const ssh = await connectSsh(remote);
+  const guard = await holdServer({
+    remote,
+    configDir: loaded.configDir,
+    project: loaded.config.project,
+    env,
+    wpPath: remote.path,
+    op: "deploy",
+    write: true,
+    ssh,
+  });
+  let deployOk = false;
   try {
     await ssh.putFile(localZip, remoteZip);
     const script = buildRepoInstallScript({
@@ -142,8 +154,15 @@ export async function cmdDeployRepo(
       throw new Error(output.trim().slice(-2000) || "The update did not finish on the site.");
     }
     writeDeployedSha(loaded.configDir, component.target, component.slug, env, plan.sha);
+    deployOk = true;
     console.log(`Deployed ${plan.sha.slice(0, 12)} to ${env}.`);
   } finally {
+    let releaseError: unknown;
+    try {
+      await guard.complete(deployOk ? "wrote" : "drop");
+    } catch (error) {
+      releaseError = error;
+    }
     try {
       await ssh.exec(`rm -f '${remoteZip}'`);
     } catch {
@@ -151,5 +170,6 @@ export async function cmdDeployRepo(
     }
     ssh.dispose();
     rmSync(dir, { recursive: true, force: true });
+    if (releaseError && deployOk) throw releaseError;
   }
 }

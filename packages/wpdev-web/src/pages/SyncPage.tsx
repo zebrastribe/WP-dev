@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   JobProgressPanel,
+  SyncTab,
   createLocalAdapter,
   loadLocalStatus,
   loadWpDevConfig,
@@ -16,8 +17,9 @@ import {
   type SyncRouteId,
   type SyncScopePreset,
 } from "../adapter/types";
+import { stagingTargetLine } from "../EnvPills";
 import { LockedGate } from "../LockedGate";
-import { outlineButtonClass, secondaryAccentButtonClass } from "../uiClasses";
+import { secondaryAccentButtonClass } from "../uiClasses";
 
 type Scope = Extract<SyncScopePreset, "theme_only" | "full">;
 
@@ -43,12 +45,12 @@ export function SyncPage({ mode = "site" }: { mode?: "site" | "theme" } = {}) {
   const { job, run, cancel, outputRef, reset, isRunning } = useRunnerJob("sync", canRun);
   const adapter = useMemo(() => createLocalAdapter(run), [run]);
 
-  const [scope, setScope] = useState<Scope>(mode === "theme" ? "theme_only" : "full");
+  const [scope, setScope] = useState<Scope>("theme_only");
   const [routeId, setRouteId] = useState<SyncRouteId>("dev_to_staging");
   const [previewKey, setPreviewKey] = useState<string | null>(null);
-  const [buildTheme, setBuildTheme] = useState(true);
   const [themeSlug, setThemeSlug] = useState<string | null>(null);
   const [themeName, setThemeName] = useState<string | null>(null);
+  const [themeBuilds, setThemeBuilds] = useState(false);
   const [remoteMeta, setRemoteMeta] = useState<{
     staging: { host: string; url: string };
     production: { host: string; url: string };
@@ -102,6 +104,7 @@ export function SyncPage({ mode = "site" }: { mode?: "site" | "theme" } = {}) {
       if (status.ok && status.theme?.slug) {
         setThemeSlug(status.theme.slug);
         setThemeName(status.theme.name || status.theme.slug);
+        setThemeBuilds(status.theme.builds === true);
       } else if (cfg) {
         const local = cfg.local as { themeSlug?: string; themePath?: string } | undefined;
         const slug =
@@ -137,6 +140,13 @@ export function SyncPage({ mode = "site" }: { mode?: "site" | "theme" } = {}) {
     const keyAtStart = selectionKey;
 
     if (scope === "theme_only") {
+      const themeHost =
+        themeEnv === "production" ? remoteMeta.production.host : remoteMeta.staging.host;
+      if (hostNotReady(themeHost)) {
+        const label = themeEnv === "production" ? "Production" : "Staging";
+        window.alert(`${label} is not set up yet.`);
+        return;
+      }
       const action = themeActionsForRoute(themeDirection, dryRun);
       const slugNote = themeSlug ? ` (${themeSlug})` : "";
       const label = `${dryRun ? "Preview: " : ""}Theme ${themeLabel}${slugNote}`;
@@ -164,7 +174,7 @@ export function SyncPage({ mode = "site" }: { mode?: "site" | "theme" } = {}) {
       const themeArgs: Record<string, string> = {
         env: themeEnv,
         // Build on preview too so Start ships the same tree.
-        ...(themeDirection === "push" && buildTheme ? { build: "1" } : {}),
+        ...(themeDirection === "push" && themeBuilds ? { build: "1" } : {}),
       };
       if (!dryRun && themeDirection === "push" && themeEnv === "production") {
         themeArgs.confirm = "SYNC_PRODUCTION";
@@ -187,14 +197,11 @@ export function SyncPage({ mode = "site" }: { mode?: "site" | "theme" } = {}) {
           : { host: "", url: "" };
     if (hostNotReady(meta.host)) {
       const label = runnerEnv === "production" ? "Production" : "Staging";
-      window.alert(`${label} is not set up yet. Save the server on Setup, then try again.`);
+      window.alert(`${label} is not set up yet.`);
       return;
     }
-    if (!dryRun) {
-      if (route.destination === "production") {
-        window.alert("Full-site Local → Production is not offered. Use Theme only for live CSS/JS.");
-        return;
-      }
+      if (!dryRun) {
+      if (route.destination === "production") return;
       const hostLine = meta.host ? `SSH host: ${meta.host}` : "SSH host: (not set in config)";
       const urlLine = meta.url ? `URL: ${meta.url}` : "";
       if (
@@ -226,9 +233,12 @@ export function SyncPage({ mode = "site" }: { mode?: "site" | "theme" } = {}) {
 
   // Theme-only is the safe lane — Start does not require Preview. Full-site still does.
   const previewDone = previewKey === selectionKey;
+  const activeRemoteEnv = scope === "theme_only" ? themeEnv : route.runnerEnv;
   const selectedHost =
-    route.runnerEnv === "production" ? remoteMeta.production.host : remoteMeta.staging.host;
-  const selectedNotReady = mode === "site" && hostNotReady(selectedHost);
+    activeRemoteEnv === "production" ? remoteMeta.production.host : remoteMeta.staging.host;
+  const selectedNotReady =
+    (activeRemoteEnv === "staging" || activeRemoteEnv === "production") &&
+    hostNotReady(selectedHost);
   const canStart =
     canRun &&
     !isRunning &&
@@ -240,152 +250,231 @@ export function SyncPage({ mode = "site" }: { mode?: "site" | "theme" } = {}) {
     (id) => LOCAL_SYNC_ROUTES.find((route) => route.id === id)!,
   );
 
+  const directionClass = (selected: boolean) =>
+    `min-w-[11rem] rounded-xl border px-3 py-2.5 text-left ${
+      selected
+        ? "border-brand-600 bg-brand-50 shadow-sm dark:bg-brand-950/40"
+        : "border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900"
+    }`;
+
+  const themeLabelText =
+    themeName && themeSlug && themeName !== themeSlug
+      ? `${themeName} (${themeSlug})`
+      : themeSlug ?? themeName ?? "…";
+
+  const outRoutes =
+    scope === "theme_only"
+      ? themePushTargets.map((item) => ({
+          id: item.id,
+          label: item.label,
+          hint: "Theme files",
+          selected: !themePull && themeTarget === item.id,
+          onClick: () => {
+            setScope("theme_only");
+            setThemeTarget(item.id);
+            setThemePullId(null);
+          },
+        }))
+      : siteRoutes
+          .filter((item) => item.direction === "push")
+          .map((item) => ({
+            id: item.id,
+            label: item.label,
+            hint: FULL_HINT[item.id] ?? "Files and database",
+            selected: routeId === item.id,
+            disabled: false,
+            onClick: () => {
+              setScope("full");
+              selectFullRoute(item.id);
+            },
+          }))
+          .concat([
+            {
+              id: "dev_to_production" as SyncRouteId,
+              label: "Local → Production",
+              hint: "Full-site push to Production is locked. Use Theme files.",
+              selected: false,
+              disabled: true,
+              onClick: () => {},
+            },
+          ]);
+
+  const inRoutes =
+    scope === "theme_only"
+      ? themePullTargets.map((item) => ({
+          id: item.id,
+          label: item.label,
+          hint: "Theme files",
+          selected: themePullId === item.id,
+          onClick: () => {
+            setScope("theme_only");
+            setThemePullId(item.id);
+          },
+        }))
+      : siteRoutes
+          .filter((item) => item.direction === "pull")
+          .map((item) => ({
+            id: item.id,
+            label: item.label,
+            hint: FULL_HINT[item.id] ?? "Files and database",
+            selected: routeId === item.id,
+            onClick: () => {
+              setScope("full");
+              selectFullRoute(item.id);
+            },
+          }));
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-          {mode === "theme" ? "Theme files" : "Sync"}
-        </h1>
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Sync</h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          {mode === "theme"
-            ? "Copies the theme folder from this project. The database and uploads stay as they are."
-            : "Pull a server onto this computer, or push this computer to Staging. A whole-site push to Production is not available."}
+          Choose what to copy, then the direction, then run it.
         </p>
       </div>
 
-      {mode === "theme" ? (
-            <div className="space-y-3">
-              <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-300">
-                Theme:{" "}
-                <strong className="text-slate-900 dark:text-white">
-                  {themeName && themeSlug && themeName !== themeSlug
-                    ? `${themeName} (${themeSlug})`
-                    : themeSlug ?? themeName ?? "…"}
-                </strong>
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {themePushTargets.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => {
-                      setScope("theme_only");
-                      setThemeTarget(t.id);
-                      setThemePullId(null);
-                    }}
-                    className={`rounded-lg px-4 py-2.5 text-left text-sm ${
-                      !themePull && themeTarget === t.id
-                        ? "bg-brand-600 text-white shadow-sm"
-                        : "border border-slate-300 dark:border-slate-600"
-                    }`}
-                  >
-                    <span className="block font-semibold">{t.label}</span>
-                    <span
-                      className={`mt-0.5 block text-xs ${
-                        !themePull && themeTarget === t.id ? "text-brand-100" : "text-slate-500"
-                      }`}
-                    >
-                      Theme files only
-                    </span>
-                  </button>
-                ))}
-                {themePullTargets.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => {
-                        setScope("theme_only");
-                        setThemePullId(t.id);
-                      }}
-                      className={`rounded-lg px-3 py-2 text-left text-xs ${
-                        themePullId === t.id
-                          ? "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900"
-                          : outlineButtonClass
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-              </div>
-              <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={buildTheme}
-                  onChange={(e) => setBuildTheme(e.target.checked)}
-                  disabled={Boolean(themePull)}
-                />
-                Build theme before push (<code className="text-xs">npm run production</code>)
-              </label>
-            </div>
-      ) : (
+      {mode !== "theme" ? (
+        <section className="space-y-2" aria-labelledby="sync-what">
+          <h2 id="sync-what" className="text-xs font-bold uppercase tracking-wide text-slate-500">
+            1. What
+          </h2>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setScope("theme_only")}
+              className={`rounded-xl border px-4 py-3 text-left ${
+                scope === "theme_only"
+                  ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/30"
+                  : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"
+              }`}
+            >
+              <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+                Theme files
+                <span className="ml-2 text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
+                  Safe
+                </span>
+              </span>
+              <span className="mt-1 block text-xs text-slate-600 dark:text-slate-400">
+                CSS and JS for this theme. Plugins, media, and the database stay put.
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setScope("full")}
+              className={`rounded-xl border px-4 py-3 text-left ${
+                scope === "full"
+                  ? "border-amber-500 bg-amber-50 dark:bg-amber-950/30"
+                  : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"
+              }`}
+            >
+              <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+                Full site
+                <span className="ml-2 text-[10px] font-semibold uppercase tracking-wide text-amber-700">
+                  Writes the database
+                </span>
+              </span>
+              <span className="mt-1 block text-xs text-slate-600 dark:text-slate-400">
+                Files and the database are made to match. Production can be copied here, not pushed as a whole site.
+              </span>
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      <section className="space-y-3" aria-labelledby="sync-direction">
+        <h2 id="sync-direction" className="text-xs font-bold uppercase tracking-wide text-slate-500">
+          {mode === "theme" ? "1. Direction" : "2. Direction"}
+        </h2>
+        {outRoutes.length > 0 ? (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-400">From Local</p>
             <div className="flex flex-wrap gap-2">
-              {siteRoutes.map((item) => (
+              {outRoutes.map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => {
-                    setScope("full");
-                    selectFullRoute(item.id);
-                  }}
-                  className={`rounded-lg px-4 py-2.5 text-left text-sm ${
-                    routeId === item.id
-                      ? "bg-brand-600 text-white shadow-sm"
-                      : "border border-slate-300 dark:border-slate-600"
-                  }`}
+                  disabled={"disabled" in item && item.disabled}
+                  title={"disabled" in item && item.disabled ? item.hint : undefined}
+                  onClick={item.onClick}
+                  className={
+                    "disabled" in item && item.disabled
+                      ? "min-w-[11rem] cursor-not-allowed rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left opacity-70"
+                      : directionClass(item.selected)
+                  }
                 >
-                  <span className="block font-semibold">{item.label}</span>
                   <span
-                    className={`mt-0.5 block text-xs ${
-                      routeId === item.id ? "text-brand-100" : "text-slate-500"
+                    className={`block text-sm font-semibold ${
+                      item.selected ? "text-brand-700" : "text-slate-900 dark:text-white"
                     }`}
                   >
-                    {FULL_HINT[item.id]}
+                    {item.label}
                   </span>
+                  <span className="mt-0.5 block text-xs text-slate-500">{item.hint}</span>
                 </button>
               ))}
             </div>
-      )}
+          </div>
+        ) : null}
+        {inRoutes.length > 0 ? (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-400">Into Local</p>
+            <div className="flex flex-wrap gap-2">
+              {inRoutes.map((item) => (
+                <button key={item.id} type="button" onClick={item.onClick} className={directionClass(item.selected)}>
+                  <span
+                    className={`block text-sm font-semibold ${
+                      item.selected ? "text-brand-700" : "text-slate-900 dark:text-white"
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-slate-500">{item.hint}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </section>
+
+      {scope === "full" ? (
+        <details className="rounded-lg border border-slate-200 p-4 dark:border-slate-700">
+          <summary className="cursor-pointer text-sm font-semibold text-slate-900 dark:text-white">
+            Which files a full sync copies
+          </summary>
+          <div className="mt-3">
+            <SyncTab rulesOnly />
+          </div>
+        </details>
+      ) : null}
 
       <LockedGate message="Unlock admin to run preview and sync.">
-        <div className="space-y-4">
-          <div className="space-y-3">
-            <p className="text-sm text-slate-600 dark:text-slate-400">
+        <section className="space-y-3" aria-labelledby="sync-run">
+          <h2 id="sync-run" className="text-xs font-bold uppercase tracking-wide text-slate-500">
+            {mode === "theme" ? "2. Run" : "3. Run"}
+          </h2>
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+            <p className="text-sm font-semibold text-slate-900 dark:text-white">
               {scope === "theme_only" ? `Theme ${themeLabel}` : route.label}
+              {scope === "theme_only" ? (
+                <span className="ml-2 font-normal text-slate-600 dark:text-slate-300">
+                  · {themeLabelText}
+                </span>
+              ) : null}
             </p>
             {selectedNotReady ? (
-              <p className="text-sm text-amber-800">
-                {route.runnerEnv === "production" ? "Production" : "Staging"} is not set up yet.
-                Save the server on Setup, then try again.
+              <p className="text-sm text-slate-600 dark:text-slate-300">
+                {activeRemoteEnv === "production"
+                  ? "Production is not set up yet."
+                  : stagingTargetLine(selectedHost)}
               </p>
-            ) : null}
-            <button
-              type="button"
-              disabled={!canRun || isRunning || selectedNotReady}
-              className={`${secondaryAccentButtonClass} rounded-lg px-5 py-2.5 text-sm disabled:opacity-50`}
-              onClick={() => void runSync(true)}
-            >
-              Preview changes
-            </button>
-            {previewDone ? (
-              <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                Preview complete for this route.
-                {scope === "full"
-                  ? " (Preview is files only; Start still replaces the database.)"
-                  : ""}
-              </p>
-            ) : scope === "full" ? (
-              <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
-                Required for full-site: run Preview once, then Start unlocks.
-              </p>
-            ) : (
-              <p className="text-xs text-slate-500">Optional for theme sync — Start works without it.</p>
-            )}
-          </div>
-
-          <div className="space-y-3">
-            {scope === "theme_only" ? (
-              <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-100">
-                Safe lane: updates <strong>theme files</strong> on{" "}
+            ) : scope === "theme_only" ? (
+              <p className="text-sm text-slate-600 dark:text-slate-300">
+                {activeRemoteEnv === "staging" && stagingTargetLine(selectedHost) ? (
+                  <>
+                    {stagingTargetLine(selectedHost)}{" "}
+                  </>
+                ) : null}
+                Updates theme files on{" "}
                 <strong>
                   {themeDirection === "push"
                     ? ENV_LABEL[themeEnv === "staging" ? "staging" : "production"]
@@ -394,34 +483,54 @@ export function SyncPage({ mode = "site" }: { mode?: "site" | "theme" } = {}) {
                 . Database and uploads stay untouched.
               </p>
             ) : (
-              <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+              <p className="text-sm text-amber-900 dark:text-amber-200">
+                {activeRemoteEnv === "staging" && stagingTargetLine(selectedHost)
+                  ? `${stagingTargetLine(selectedHost)} `
+                  : ""}
                 This replaces the files and the database on <strong>{ENV_LABEL[route.destination]}</strong>.
               </p>
             )}
-            <button
-              type="button"
-              disabled={!canStart}
-              className={`rounded-lg px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50 ${
-                scope === "theme_only" ? "bg-brand-600" : "bg-amber-600"
-              }`}
-              onClick={() => void runSync(false)}
-              title={
-                !canStart
-                  ? scope === "full" && !previewDone
-                    ? "Run Preview first"
-                    : "Unlock admin or wait for the current job"
-                  : undefined
-              }
-            >
-              {scope === "theme_only" ? "Start theme sync" : "Start full-site sync"}
-            </button>
-            {!canStart && scope === "full" && !previewDone ? (
-              <p className="text-xs text-amber-700 dark:text-amber-300">
-                Start is locked until Preview finishes successfully.
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!canRun || isRunning || selectedNotReady}
+                className={`${secondaryAccentButtonClass} rounded-lg px-4 py-2 text-sm disabled:opacity-50`}
+                onClick={() => void runSync(true)}
+              >
+                Preview changes
+              </button>
+              <button
+                type="button"
+                disabled={!canStart}
+                className={`rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 ${
+                  scope === "theme_only" ? "bg-brand-600" : "bg-amber-600"
+                }`}
+                onClick={() => void runSync(false)}
+                title={
+                  !canStart
+                    ? scope === "full" && !previewDone
+                      ? "Run Preview first"
+                      : "Unlock admin or wait for the current job"
+                    : undefined
+                }
+              >
+                {scope === "theme_only" ? "Start theme sync" : "Start full-site sync"}
+              </button>
+            </div>
+            {previewDone ? (
+              <p className="text-xs text-emerald-700 dark:text-emerald-300">
+                Preview complete for this route.
+                {scope === "full" ? " Preview is files only; Start still replaces the database." : ""}
               </p>
-            ) : null}
+            ) : scope === "full" ? (
+              <p className="text-xs text-amber-700 dark:text-amber-300">
+                Run Preview once. Start stays locked until it finishes.
+              </p>
+            ) : (
+              <p className="text-xs text-slate-500">Preview is optional for theme files.</p>
+            )}
           </div>
-        </div>
+        </section>
 
         <JobProgressPanel
           job={job}

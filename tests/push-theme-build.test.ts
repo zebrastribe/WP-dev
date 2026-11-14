@@ -30,7 +30,10 @@ function makeLoaded(configDir: string): LoadedConfig {
   const themeDir = join(configDir, "wordpress/wp-content/themes/agency-starter");
   mkdirSync(join(themeDir, "dist"), { recursive: true });
   writeFileSync(join(themeDir, "style.css"), "/* theme */");
-  writeFileSync(join(themeDir, "package.json"), "{}");
+  writeFileSync(
+    join(themeDir, "package.json"),
+    JSON.stringify({ scripts: { production: "echo ok" } }),
+  );
   return {
     configDir,
     config: minimalWpDevConfig({
@@ -94,6 +97,19 @@ describe("cmdPushTheme build-before-dry-run", () => {
     await cmdPushTheme(loaded, "staging", {
       dryRun: true,
       build: false,
+      skipBuildCheck: false,
+      yes: true,
+    });
+    expect(themeBuildMock).not.toHaveBeenCalled();
+    expect(rsyncPushToPathMock).toHaveBeenCalled();
+  });
+
+  it("skips the build when the theme has no production script", async () => {
+    writeFileSync(join(loaded.config.local.themePath!, "package.json"), "{}");
+    const { cmdPushTheme } = await import("../src/commands/push-theme.js");
+    await cmdPushTheme(loaded, "staging", {
+      dryRun: true,
+      build: true,
       skipBuildCheck: false,
       yes: true,
     });

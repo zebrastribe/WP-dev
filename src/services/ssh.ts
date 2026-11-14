@@ -17,7 +17,7 @@ const SSH_KEEPALIVE_COUNT_MAX = 12;
 export type SshSession = {
   exec(
     command: string,
-    options?: { cwd?: string },
+    options?: { cwd?: string; stdin?: string },
   ): Promise<{ stdout: string; stderr: string; code: number | null }>;
   getFile(remotePath: string, localPath: string): Promise<void>;
   putFile(localPath: string, remotePath: string): Promise<void>;
@@ -67,6 +67,7 @@ export async function connectSsh(remote: RemoteEnvConfig): Promise<SshSession> {
     async exec(command, options) {
       const result = await ssh.execCommand(command, {
         cwd: options?.cwd,
+        stdin: options?.stdin,
         onStdout: undefined,
         onStderr: undefined,
       });

@@ -5,6 +5,7 @@ import type { LoadedConfig } from "../config/load.js";
 import {
   checkThemeBuildArtifacts,
   resolveThemePaths,
+  themeHasProductionScript,
 } from "../services/theme-path.js";
 import { resolveHostIdentity } from "../utils/host-paths.js";
 import { logInfo } from "../utils/logger.js";
@@ -44,19 +45,14 @@ export async function cmdThemeBuild(
   options: ThemeBuildOptions = {},
 ): Promise<void> {
   const { themeSourcePath, deployDir, slug } = resolveThemePaths(loaded);
-  const packageJson = join(themeSourcePath, "package.json");
 
   logInfo(`theme build: source=${themeSourcePath} deploy=${deployDir} slug=${slug}`);
 
-  if (!existsSync(packageJson)) {
+  if (!themeHasProductionScript(themeSourcePath)) {
+    logInfo("theme build: no production script — copying files as they are");
     console.error(
-      `No package.json in ${themeSourcePath} — skipping npm build. ` +
-        `If this theme has no build step, deploy the files in ${deployDir} directly.`,
+      `No npm production script in ${themeSourcePath} — copying theme files as they are.`,
     );
-    const check = checkThemeBuildArtifacts(deployDir);
-    if (!check.ok) {
-      throw new Error(check.issues.join("\n"));
-    }
     return;
   }
 

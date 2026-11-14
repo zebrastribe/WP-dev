@@ -15,7 +15,7 @@ npm run wp-dev -- sync-scan
 npm run wp-dev -- sync-scan --json
 ```
 
-In `/admin/`, open **Advanced → Full site rules**. Theme files (the item next to it) copies the theme only and ignores this list.
+In `/admin/`, open **Sync → Full site → Which files a full sync copies**. Theme files is the other Sync choice and ignores this list.
 
 ## Config: `sync` section
 

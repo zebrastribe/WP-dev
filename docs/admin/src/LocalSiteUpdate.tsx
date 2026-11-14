@@ -1,5 +1,7 @@
-import { useCallback, useState } from "react";
-import { getTerminalJobStatus, runTerminalAction } from "./api";
+import { useCallback, useEffect, useState } from "react";
+import { EnvPills, stagingTargetLine, type RunnerEnv } from "@wpdev/web";
+import { UpdateTab } from "./UpdateTab";
+import { getTerminalJobStatus, loadWpDevConfig, runTerminalAction } from "./api";
 import { useRunnerSecrets } from "./useRunnerSecrets";
 
 type Row = {
@@ -40,6 +42,8 @@ async function waitForJob(jobId: string): Promise<{ output: string; exitCode: nu
 
 export function LocalSiteUpdate() {
   const { runnerReady, runnerMessage, canRun } = useRunnerSecrets("Host runner not ready");
+  const [env, setEnv] = useState<RunnerEnv>("local");
+  const [stagingHost, setStagingHost] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
@@ -127,14 +131,34 @@ export function LocalSiteUpdate() {
     if (failed.length === 0) setMessage("Selected updates finished. The finished rows were removed.");
   }, [picked, rows]);
 
+  useEffect(() => {
+    if (!canRun) return;
+    let cancelled = false;
+    void loadWpDevConfig().then((cfg) => {
+      if (cancelled || !cfg) return;
+      setStagingHost(String((cfg.staging as { host?: string } | undefined)?.host ?? "").trim());
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canRun]);
+
+  const stagingBlocked = env === "staging" && stagingTargetLine(stagingHost) === "Staging is not set up yet.";
+
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Update</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Updates</h1>
         <p className="mt-1 text-sm text-slate-600">
-          WordPress, plugins, and themes on this Local site.
+          WordPress on this computer, a repository on Staging or Production, and the WP-dev tool.
         </p>
       </div>
+      <EnvPills value={env} onChange={setEnv} />
+      {env === "staging" && stagingTargetLine(stagingHost) ? (
+        <p className="text-sm text-slate-600">{stagingTargetLine(stagingHost)}</p>
+      ) : null}
+      {env === "local" ? (
+        <>
       {!runnerReady ? (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{runnerMessage}</p>
       ) : null}
@@ -175,7 +199,17 @@ export function LocalSiteUpdate() {
           </button>
         </div>
       ) : null}
-      <RepositoryDeploy busy={busy} setBusy={setBusy} canRun={canRun} />
+        </>
+      ) : stagingBlocked ? null : (
+        <RepositoryDeploy env={env === "production" ? "production" : "staging"} busy={busy} setBusy={setBusy} canRun={canRun} />
+      )}
+      <section className="space-y-3 border-t border-slate-200 pt-4">
+        <h2 className="text-sm font-semibold text-slate-900">WP-dev tool</h2>
+        <p className="text-sm text-slate-600">
+          Updates this computer’s WP-dev install. It does not update WordPress.
+        </p>
+        <UpdateTab />
+      </section>
     </div>
   );
 }
@@ -204,15 +238,16 @@ function parseBranchList(output: string): { branches: RepoBranch[]; truncated: b
 }
 
 function RepositoryDeploy({
+  env,
   busy,
   setBusy,
   canRun,
 }: {
+  env: "staging" | "production";
   busy: boolean;
   setBusy: (value: boolean) => void;
   canRun: boolean;
 }) {
-  const [env, setEnv] = useState<"staging" | "production">("staging");
   const [target, setTarget] = useState<"plugin" | "theme" | "core">("plugin");
   const [slug, setSlug] = useState("");
   const [url, setUrl] = useState("");
@@ -324,13 +359,6 @@ function RepositoryDeploy({
                 {row.name} ({row.sha})
               </option>
             ))}
-          </select>
-        </label>
-        <label className="block text-sm text-slate-700">
-          Send to
-          <select value={env} onChange={(e) => setEnv(e.target.value as "staging" | "production")} className={field} aria-label="Send to">
-            <option value="staging">Staging</option>
-            <option value="production">Production</option>
           </select>
         </label>
         <label className="block text-sm text-slate-700">

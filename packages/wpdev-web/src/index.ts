@@ -19,6 +19,7 @@ export {
 } from "./adapter/types";
 
 export { EnvBadges } from "./EnvBadges";
+export { EnvPills, isLocalhostLab, stagingTargetLine } from "./EnvPills";
 export { LockedGate } from "./LockedGate";
 export { AdvancedPage } from "./pages/AdvancedPage";
 export { BackupPage } from "./pages/BackupPage";

@@ -138,18 +138,12 @@ describe("G16: migration notes (code-backed)", () => {
 });
 
 describe("findAvailableSubnet Docker-independent behavior", () => {
-  it("returns null when Docker is unavailable", () => {
-    // This test verifies the function doesn't throw when Docker is unavailable
-    // listDockerNetworkSubnets returns null when Docker is not available
+  it("still proposes a subnet when Docker is unavailable", () => {
     const subnets = listDockerNetworkSubnets();
-    
-    // If Docker is not available (returns null), findAvailableSubnet should also return null
+    const result = findAvailableSubnet();
     if (subnets === null) {
-      const result = findAvailableSubnet();
-      expect(result).toBeNull();
+      expect(result).toMatch(/^\d+\.\d+\.\d+\.0\/24$/);
     } else {
-      // Docker is available - function should work
-      const result = findAvailableSubnet();
       expect(result === null || typeof result === "string").toBe(true);
     }
   });

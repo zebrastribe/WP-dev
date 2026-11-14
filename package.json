@@ -8,8 +8,9 @@
   },
   "scripts": {
     "check": "node scripts/check-prereqs.mjs",
-    "setup": "node scripts/check-prereqs.mjs && npm install && npm run build && npm ci --prefix docs/admin && npm run build --prefix docs/admin && npm run build:wp --prefix docs/admin",
-    "quickstart": "npm run setup && npm run wp-dev -- quickstart",
+    "setup": "node scripts/check-prereqs.mjs && npm install && npm run build && npm ci --prefix docs/admin && npm run build --prefix docs/admin && npm run build:wp --prefix docs/admin && npm ci --prefix content-recovery-workspace/app",
+    "start": "node scripts/start.mjs",
+    "quickstart": "npm start",
     "generate:config-artifacts": "tsx scripts/generate-config-artifacts.ts",
     "build": "npm run generate:config-artifacts && npm run build --prefix packages/sync-engine && tsc",
     "postbuild": "node scripts/chmod-cli.mjs",

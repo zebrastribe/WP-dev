@@ -34,7 +34,7 @@ sudo apt install git rsync openssh-client
 
 1. Install [WSL2](https://learn.microsoft.com/windows/wsl/) with Ubuntu (or another Linux distro).
 2. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and turn on **WSL integration** for that distro.
-3. Open the **WSL** terminal (not PowerShell), clone under your Linux home (`~/Projects/WP-dev`), then `npm run setup`.
+3. Open the **WSL** terminal (not PowerShell), clone under your Linux home (`~/Projects/WP-dev`), then `npm start`.
 4. Avoid putting the project on `/mnt/c/...` — Docker bind mounts and permissions are unreliable there.
 
 ## Clone and install
@@ -44,20 +44,10 @@ From a folder where you keep projects:
 ```bash
 git clone https://github.com/zebrastribe/WP-dev.git
 cd WP-dev
-npm run setup
+npm start
 ```
 
-`npm run setup` checks Docker, installs npm packages, builds the CLI, and builds the browser admin into `wordpress/admin/`.
-
-### macOS shortcut
-
-```bash
-git clone https://github.com/zebrastribe/WP-dev.git
-cd WP-dev
-npm run quickstart
-```
-
-`quickstart` runs `setup`, starts the stack, and prints the setup wizard URL.
+The first time, this checks Docker, installs, builds, and starts WordPress. Later, the same command just starts it. When it says Ready, open the address it prints. You can close the window. WordPress keeps running.
 
 ## Verify installation
 

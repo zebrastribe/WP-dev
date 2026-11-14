@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   COMPANION_BEACON_PORT,
+  launchdPlist,
   listLiveCompanions,
   startCompanionBeacon,
+  systemdUnitText,
   writeCompanionRecord,
   type CompanionRecord,
 } from "../src/companion/beacon.js";
@@ -52,6 +54,16 @@ describe("companion beacon", () => {
     expect(COMPANION_BEACON_PORT).toBe(8870);
   });
 
+  it("restarts the beacon from a user service after the process is gone", () => {
+    const unit = systemdUnitText("/usr/bin/node", "/home/dev/WP-dev/dist/cli.js");
+    expect(unit).toContain('ExecStart="/usr/bin/node" "/home/dev/WP-dev/dist/cli.js" companion serve');
+    expect(unit).toContain("Restart=always");
+    const plist = launchdPlist("/usr/bin/node", "/home/dev/WP-dev/dist/cli.js");
+    expect(plist).toContain("<key>KeepAlive</key>");
+    expect(plist).toContain("<string>companion</string>");
+    expect(plist).toContain("<string>serve</string>");
+  });
+
   it("lists a project only while its WordPress port answers", async () => {
     useTempDir();
     const listener = await listen();
@@ -79,6 +91,7 @@ describe("companion beacon", () => {
       site: `http://127.0.0.1:${listener.port}`,
       admin: `http://127.0.0.1:${listener.port}/admin/`,
       wpPort: listener.port,
+      productionUrl: "https://stri.be",
       updatedAt: "2026-11-05T00:00:00.000Z",
     });
     const server = await startCompanionBeacon(0);
@@ -90,6 +103,7 @@ describe("companion beacon", () => {
       expect(body.product).toBe("wp-dev");
       expect(body.companions).toHaveLength(1);
       expect(body.companions[0]?.admin).toBe(`http://127.0.0.1:${listener.port}/admin/`);
+      expect(body.companions[0]?.productionUrl).toBe("https://stri.be");
       expect(body.companions[0]).not.toHaveProperty("configDir");
       const denied = await fetch(`http://127.0.0.1:${beaconPort}/health`, {
         headers: { origin: "https://evil.example" },

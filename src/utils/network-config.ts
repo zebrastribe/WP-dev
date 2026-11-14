@@ -162,9 +162,8 @@ export function listDockerNetworkSubnets(): Map<string, string[]> | null {
       { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
     );
   } catch {
-    // Docker not available - return null instead of throwing
-    // This allows pure helper functions to work without Docker
-    return null;
+    // Pure helpers keep working when the daemon is down.
+    return null; // Docker is down: callers must not treat this as an empty pool
   }
 
   const names = output.trim().split("\n").filter(Boolean);
@@ -324,17 +323,14 @@ export function getSubnetPoolPrefix(dockerEnvPath?: string): string {
 export function findAvailableSubnet(prefix?: string, dockerEnvPath?: string): string | null {
   const poolPrefix = prefix ?? getSubnetPoolPrefix(dockerEnvPath);
 
-  // Get Docker network subnets - return null if Docker is unavailable
-  // Callers that require allocation should handle the null case appropriately.
+  // Docker being down is not an empty pool. Skip docker networks and still
+  // avoid host routes. Null is returned only when every /24 in the pool overlaps.
   const existing = listDockerNetworkSubnets();
-  if (existing === null) {
-    return null;
-  }
-
-  // Flatten all Docker network subnets
   const existingSubnets: string[] = [];
-  for (const subnets of existing.values()) {
-    existingSubnets.push(...subnets);
+  if (existing) {
+    for (const subnets of existing.values()) {
+      existingSubnets.push(...subnets);
+    }
   }
 
   // Also consider host routes (VPNs, cloud private networks, etc.)

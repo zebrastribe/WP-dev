@@ -44,12 +44,12 @@ export function TerminalTab() {
       <div className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
         <p className="text-xs text-slate-600 dark:text-slate-400">
           Create the key on this computer if it is missing:{" "}
-          <code>ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -C &quot;you@host&quot;</code>
+          <code>ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -C &quot;label&quot;</code>
         </p>
         <button
           type="button"
           disabled={isRunning || !canRun}
-          onClick={() => void run("generate_keypair", undefined, "Show SSH public key")}
+          onClick={() => void run("show_host_pubkey", undefined, "Show SSH public key")}
           className={`rounded-lg px-3 py-1.5 text-xs ${outlineButtonClass}`}
         >
           Show SSH public key

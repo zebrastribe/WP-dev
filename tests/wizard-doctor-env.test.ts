@@ -17,11 +17,13 @@ describe("Wizard doctor buttons", () => {
     expect(livePanel).not.toContain("doctor staging --http");
   });
 
-  it("Staging panel still runs doctor staging", () => {
+  it("Staging panel checks the SSH connection", () => {
     const stagingStart = src.indexOf('{surface === "setup" && step === STAGING_STEP && (');
     const next = src.indexOf('{surface === "setup" && step === 3 && (', stagingStart);
     const stagingPanel = src.slice(stagingStart, next > 0 ? next : undefined);
-    expect(stagingPanel).toContain("doctor staging --http");
+    expect(stagingPanel).toContain('buildSshTestCommand("staging")');
     expect(stagingPanel).toContain('env: "staging"');
+    expect(stagingPanel).toContain("Check connection");
+    expect(stagingPanel).not.toContain("doctor staging --http");
   });
 });

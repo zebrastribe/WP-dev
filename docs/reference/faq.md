@@ -23,8 +23,7 @@ Linux, macOS, and Windows (via WSL2 — run wp-dev inside the Linux distro, not 
 ```bash
 git clone https://github.com/zebrastribe/WP-dev.git
 cd WP-dev
-npm run setup
-npm run wp-dev -- up
+npm start
 ```
 
 See [Installation](../getting-started/installation.md).

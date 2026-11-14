@@ -8,6 +8,7 @@ import {
   maskSecret,
   type StagingHttpAuthConfig,
 } from "../services/staging-http-auth.js";
+import { assertRemoteConfigured, isPlaceholderRemoteHost } from "../utils/remote-placeholder.js";
 
 export type StagingHttpAuthAction = "enable" | "disable" | "show" | "apply";
 
@@ -37,6 +38,19 @@ export async function cmdStagingHttpAuth(
     console.log(`password: ${maskSecret(existing.password)}`);
     console.log(`site: ${config.staging.url}`);
     return;
+  }
+
+  if (isPlaceholderRemoteHost(config.staging.host)) {
+    if (action === "disable") {
+      if (existing) {
+        persistConfig(loaded, withHttpAuth(config, { ...existing, enabled: false }));
+      }
+      console.log(
+        `Staging is not set up yet (${config.staging.host}). No server was changed. Save Localhost or a real server on Setup, then try again.`,
+      );
+      return;
+    }
+    assertRemoteConfigured("staging", config.staging.host);
   }
 
   let auth: StagingHttpAuthConfig;

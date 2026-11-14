@@ -375,6 +375,54 @@ export function assertTablePrefixesCompatible(
   }
 }
 
+/** Remote wp-config write. The database password is stdin, not a process argument. */
+export function remoteWpConfigBootstrap(input: {
+  wpPath: string;
+  name: string;
+  user: string;
+  password: string;
+  host: string;
+  prefix: string;
+}): { command: string; stdin: string } {
+  const php = String.raw`
+$pass = rtrim(stream_get_contents(STDIN), "\r\n");
+$name = getenv("WPDEV_DB_NAME");
+$user = getenv("WPDEV_DB_USER");
+$host = getenv("WPDEV_DB_HOST");
+$prefix = getenv("WPDEV_DB_PREFIX");
+$path = getenv("WPDEV_CONFIG_PATH");
+if ($pass === "" || !is_string($name) || $name === "" || !is_string($path) || $path === "") {
+  fwrite(STDERR, "missing db settings\n");
+  exit(1);
+}
+$salt = function () { return bin2hex(random_bytes(32)); };
+$q = function ($v) { return var_export((string) $v, true); };
+$keys = ["AUTH_KEY","SECURE_AUTH_KEY","LOGGED_IN_KEY","NONCE_KEY","AUTH_SALT","SECURE_AUTH_SALT","LOGGED_IN_SALT","NONCE_SALT"];
+$body = "<?php\n";
+$body .= "define( 'DB_NAME', " . $q($name) . " );\n";
+$body .= "define( 'DB_USER', " . $q($user) . " );\n";
+$body .= "define( 'DB_PASSWORD', " . $q($pass) . " );\n";
+$body .= "define( 'DB_HOST', " . $q($host) . " );\n";
+$body .= "define( 'DB_CHARSET', 'utf8mb4' );\n";
+$body .= "define( 'DB_COLLATE', '' );\n";
+foreach ($keys as $key) { $body .= "define( '" . $key . "', " . $q($salt()) . " );\n"; }
+$body .= "\$table_prefix = " . $q($prefix) . ";\n";
+$body .= "if ( ! defined( 'ABSPATH' ) ) {\n  define( 'ABSPATH', __DIR__ . '/' );\n}\n";
+$body .= "require_once ABSPATH . 'wp-settings.php';\n";
+if (file_put_contents($path, $body) === false) { fwrite(STDERR, "write failed\n"); exit(1); }
+`;
+  const configPath = `${input.wpPath.replace(/\/$/, "")}/wp-config.php`;
+  const command = [
+    `WPDEV_DB_NAME=${posixShellArg(input.name)}`,
+    `WPDEV_DB_USER=${posixShellArg(input.user)}`,
+    `WPDEV_DB_HOST=${posixShellArg(input.host)}`,
+    `WPDEV_DB_PREFIX=${posixShellArg(input.prefix)}`,
+    `WPDEV_CONFIG_PATH=${posixShellArg(configPath)}`,
+    `php -r ${posixShellArg(php)}`,
+  ].join(" ");
+  return { command, stdin: input.password };
+}
+
 export async function wpRemoteBootstrapConfigFromRemoteDb(
   ssh: SshSession,
   remotePath: string,
@@ -394,17 +442,15 @@ export async function wpRemoteBootstrapConfigFromRemoteDb(
   );
   let lastErr = "";
   for (const p of candidates) {
-    const r = await wpRemoteExec(ssh, p, [
-      "config",
-      "create",
-      `--dbname=${remote.db.name}`,
-      `--dbuser=${remote.db.user}`,
-      `--dbpass=${remote.db.password}`,
-      `--dbhost=${remote.db.host}`,
-      `--dbprefix=${dbPrefix}`,
-      "--skip-check",
-      "--force",
-    ]);
+    const bootstrap = remoteWpConfigBootstrap({
+      wpPath: p,
+      name: remote.db.name,
+      user: remote.db.user,
+      password: remote.db.password,
+      host: remote.db.host,
+      prefix: dbPrefix,
+    });
+    const r = await ssh.exec(bootstrap.command, { stdin: bootstrap.stdin });
     if (r.code === 0) return p;
     lastErr = sanitizeCliError(r.stderr || r.stdout);
   }

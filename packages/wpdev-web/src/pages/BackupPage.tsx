@@ -1,14 +1,16 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  HistoryRollback,
   importLocalBackup,
   JobProgressPanel,
+  loadWpDevConfig,
   useRunnerJob,
   useRunnerSecrets,
 } from "@wpdev/web-host";
 import { RUNNER_ENV_LABEL, type RunnerEnv } from "../adapter/types";
+import { EnvPills, stagingTargetLine } from "../EnvPills";
 import { LockedGate } from "../LockedGate";
 import { secondaryAccentButtonClass } from "../uiClasses";
-import { RestorePanel } from "./RestorePanel";
 
 export type BackupKind = "db" | "full" | "complete";
 
@@ -26,7 +28,7 @@ export function BackupPage() {
   const { job, run, cancel, outputRef, reset } = useRunnerJob("terminal", canRun);
   const [env, setEnv] = useState<RunnerEnv>("local");
   const [kind, setKind] = useState<BackupKind>("complete");
-  const [showRestore, setShowRestore] = useState(false);
+  const [stagingHost, setStagingHost] = useState("");
   const [importName, setImportName] = useState("");
   const [importError, setImportError] = useState("");
   const importRef = useRef<HTMLInputElement>(null);
@@ -39,21 +41,18 @@ export function BackupPage() {
     );
   };
 
-  const listBackups = async () => {
-    await run(
-      "backup_list",
-      { env, kind },
-      `List ${KIND_LABEL[kind]} backups (${RUNNER_ENV_LABEL[env]})`,
-    );
-  };
-
-  const restore = async (file: string, confirm: string) => {
-    await run(
-      "restore_env",
-      { env, file, confirm },
-      `Restore ${RUNNER_ENV_LABEL[env]}`,
-    );
-  };
+  useEffect(() => {
+    if (!canRun) return;
+    let cancelled = false;
+    void loadWpDevConfig().then((cfg) => {
+      if (cancelled || !cfg) return;
+      const host = String((cfg.staging as { host?: string } | undefined)?.host ?? "");
+      setStagingHost(host.trim());
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canRun]);
 
   const importDownloaded = async () => {
     const file = importRef.current?.files?.[0];
@@ -85,49 +84,31 @@ export function BackupPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Backup</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Backups</h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Save or restore Local, Staging, or Production. Complete includes the database and the WordPress files.
+          Save or restore this computer, Staging, or Production. Complete includes the database and the WordPress files.
         </p>
       </div>
 
       <LockedGate message="Unlock admin to back up your sites.">
-        <fieldset className="space-y-2">
-          <legend className="text-xs font-bold uppercase tracking-wide text-brand-600 dark:text-brand-400">
-            Environment
-          </legend>
-          <div className="flex flex-wrap gap-2">
-            {(["local", "staging", "production"] as const).map((e) => (
-              <button
-                key={e}
-                type="button"
-                onClick={() => setEnv(e)}
-                className={`rounded-lg px-4 py-2 text-sm font-semibold ${
-                  env === e
-                    ? "bg-brand-600 text-white"
-                    : "border border-slate-300 dark:border-slate-600"
-                }`}
-              >
-                {RUNNER_ENV_LABEL[e]}
-              </button>
-            ))}
-          </div>
-        </fieldset>
+        <EnvPills value={env} onChange={setEnv} />
+        {env === "staging" && stagingTargetLine(stagingHost) ? (
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{stagingTargetLine(stagingHost)}</p>
+        ) : null}
 
         <fieldset className="mt-4 space-y-2">
-          <legend className="text-xs font-bold uppercase tracking-wide text-brand-600 dark:text-brand-400">
-            Backup type
-          </legend>
-          <div className="flex flex-wrap gap-2">
+          <legend className="text-xs font-medium text-slate-500">Backup type</legend>
+          <div className="flex flex-wrap gap-2 text-xs">
             {(["db", "full", "complete"] as const).map((k) => (
               <button
                 key={k}
                 type="button"
+                aria-pressed={kind === k}
                 onClick={() => setKind(k)}
-                className={`rounded-lg px-4 py-2 text-sm font-semibold ${
+                className={`rounded-full px-3 py-1 font-medium ${
                   kind === k
                     ? "bg-brand-600 text-white"
-                    : "border border-slate-300 dark:border-slate-600"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
                 }`}
               >
                 {KIND_LABEL[k]}
@@ -151,14 +132,6 @@ export function BackupPage() {
             onClick={() => void backupNow()}
           >
             Backup now
-          </button>
-          <button
-            type="button"
-            disabled={!canRun || busy}
-            className="text-sm text-slate-600 underline disabled:opacity-50 dark:text-slate-400"
-            onClick={() => void listBackups()}
-          >
-            List recent
           </button>
         </div>
 
@@ -209,28 +182,14 @@ export function BackupPage() {
             </>
           ) : (
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Switch the environment to Local to import a downloaded file onto this computer.
+              Import loads a file onto Local. Choose This computer above, then pick the file.
             </p>
           )}
         </fieldset>
 
-        <details
-          className="mt-6 rounded-lg border border-slate-200 p-3 dark:border-slate-700"
-          open={showRestore}
-          onToggle={(e) => setShowRestore((e.target as HTMLDetailsElement).open)}
-        >
-          <summary className="cursor-pointer text-sm font-semibold text-slate-800 dark:text-slate-100">
-            Restore from a backup
-          </summary>
-          <div className="mt-3">
-            <RestorePanel
-              env={env}
-              busy={busy}
-              canRun={canRun}
-              onRestore={restore}
-            />
-          </div>
-        </details>
+        <div className="mt-6">
+          <HistoryRollback embedded env={env} kind={kind} />
+        </div>
       </LockedGate>
     </div>
   );

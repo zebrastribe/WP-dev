@@ -46,6 +46,21 @@ export {
 export { normalizeSshPrivateKey } from "./ssh-private-key.js";
 
 export {
+  REMOTE_GUARD_TTL_SECONDS,
+  assertGuardLabel,
+  assertGuardToken,
+  assertGuardWpPath,
+  buildRemoteGuardScript,
+  guardAllowsWrite,
+  guardBusyMessage,
+  guardChangedMessage,
+  guardTargetKey,
+  parseGuardResult,
+  type GuardResult,
+  type GuardScriptAction,
+} from "./remote-guard.js";
+
+export {
   approvalDecision,
   assertDeletionsConfirmed,
   backupIsDue,

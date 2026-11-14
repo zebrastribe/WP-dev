@@ -12,7 +12,7 @@ final class IngestService
     public function ingestKnowledgeBase(): array
     {
         $pdo = crw_db()->pdo();
-        $this->repo->ensureProject($this->projectName(), 'https://www.timework.dk');
+        $this->repo->ensureProject($this->projectName(), $this->projectUrl());
 
         $stats = [
             'created' => 0,
@@ -194,9 +194,7 @@ final class IngestService
                 $this->insertEvidenceIfMissing($pdo, $objectId, 'recovery_source', $source);
             }
         }
-        if ($url !== '' && str_contains($url, 'timework.dk')) {
-            $this->insertEvidenceIfMissing($pdo, $objectId, 'recovery_source', 'knowledge-base');
-        }
+        $this->insertEvidenceIfMissing($pdo, $objectId, 'recovery_source', 'knowledge-base');
     }
 
     private function insertEvidenceIfMissing(PDO $pdo, string $objectId, string $type, string $value): void
@@ -408,11 +406,7 @@ final class IngestService
     {
         $footerItems = is_array($navData['footer_menu'] ?? null) ? $navData['footer_menu'] : [];
         if ($footerItems === []) {
-            $footerItems = [
-                ['label' => 'Kontakt', 'url' => '/kontakt/'],
-                ['label' => 'Privatlivspolitik', 'url' => '/kandidater/privatlivspolitik/'],
-                ['label' => 'Om TimeWork', 'url' => '/om-timework/'],
-            ];
+            $footerItems = [];
         }
         foreach ($navData['utility_navigation'] ?? [] as $item) {
             if (is_array($item)) {
@@ -454,6 +448,22 @@ final class IngestService
     {
         $config = crw_project_config();
         return (string) ($config['project'] ?? 'default');
+    }
+
+    private function projectUrl(): string
+    {
+        $config = crw_project_config();
+        foreach (['production', 'local', 'staging'] as $role) {
+            $block = $config[$role] ?? null;
+            if (!is_array($block)) {
+                continue;
+            }
+            $url = $block['url'] ?? null;
+            if (is_string($url) && $url !== '') {
+                return $url;
+            }
+        }
+        return '';
     }
 
     private function buildBodyText(string $bodyHtml, string $fallback): string

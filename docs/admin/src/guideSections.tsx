@@ -197,7 +197,7 @@ export const Backups: FC = () => (
       → <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">~/.wp-dev/backups/&lt;project&gt;/&lt;env&gt;/</code>.
     </p>
     <p>
-      Database-only backups restore in the admin (Backup → Restore, or Advanced → Restore points).
+      Database-only backups restore on the Backup tab.
       Use a complete install archive (<code className="rounded bg-slate-100 px-1 dark:bg-slate-800">backup --complete</code>) before updates, or content (<code className="rounded bg-slate-100 px-1 dark:bg-slate-800">backup --files</code>)
       with DB + wp-content; Staging/Production full archives restore via CLI only.
     </p>

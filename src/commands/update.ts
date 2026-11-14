@@ -134,6 +134,10 @@ export async function cmdUpdate(loaded: LoadedConfig, options: UpdateOptions = {
     console.error("  • wp-dev.config.json, docker/.env, logs/\n");
   }
 
+  if (!options.skipPull && !preflight.isGitRepo) {
+    assertGitRepository(configDir);
+  }
+
   if (options.dryRun) {
     const payload = { preflight, steps, wordpressSafe: true };
     if (options.json) {

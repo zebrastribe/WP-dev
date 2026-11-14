@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  checkStagingDomain,
   checkStagingDbConnection,
-  checkStagingHttps,
   getTerminalJobStatus,
   loadStagingDbSecrets,
   loadSimplyStatus,
@@ -18,7 +16,6 @@ import {
 import { useAdminAuth } from "./AdminAuthProvider";
 import { logAdmin } from "./adminLog";
 import { EXAMPLE_WP_DEV_CONFIG } from "./generated/exampleConfig";
-import { SyncDeployPanel } from "./SyncDeployPanel";
 import { useRunnerSecrets } from "./useRunnerSecrets";
 
 const STEP_LABELS = ["Connect", "Live SSH", "Staging", "First backup", "Ready"] as const;
@@ -48,19 +45,6 @@ function wizardStepBefore(current: number): number {
 }
 
 type WizardAlert = { tone: "info" | "success" | "error"; text: string };
-type ChecklistStatus = "done" | "warn" | "todo";
-type DomainCheckResult = {
-  host: string;
-  dnsOk: boolean;
-  dnsRecords: string[];
-  httpsOk: boolean;
-  httpsStatus: number;
-  redirectsToHttps: boolean;
-  httpStatus: number;
-  finalHostMatches: boolean;
-  hints: string[];
-  checkedAtIso: string;
-} | null;
 type TerminalPrepState = {
   command: string;
   copied: boolean;
@@ -93,6 +77,44 @@ const STAGING_PLACEHOLDER = {
   path: EXAMPLE_WP_DEV_CONFIG.staging.path,
   url: EXAMPLE_WP_DEV_CONFIG.staging.url,
 } as const;
+
+/** Same localhost staging Cloud uses for its managed loopback site. */
+const LOCALHOST_STAGING = {
+  host: "127.0.0.1",
+  port: 2222,
+  user: "lab",
+  path: "/var/www/html",
+  url: "http://127.0.0.1:18080",
+  identityFile: "infra/.lab-keys/lab_ed25519",
+} as const;
+
+type StagingChoice = "skip" | "localhost" | "server";
+
+function isLoopbackHost(host: string): boolean {
+  const name = host.trim().toLowerCase();
+  return name === "127.0.0.1" || name === "localhost" || name === "::1";
+}
+
+function stagingChoiceFromHost(host: string): StagingChoice {
+  if (isLoopbackHost(host)) return "localhost";
+  if (!host.trim() || host.includes("example.invalid")) return "skip";
+  return "server";
+}
+
+const LAB_FLAG = "wpdev-localhost-lab";
+const OWN_STAGING_KEY = "wpdev-own-staging";
+
+function readOwnStaging(): Partial<Remote> | null {
+  try {
+    const raw = localStorage.getItem(OWN_STAGING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<Remote>;
+    if (!parsed.host?.trim() || isLoopbackHost(parsed.host)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 /** Production placeholder for local-only workflow until user configures real production. */
 const PRODUCTION_PLACEHOLDER = {
@@ -168,11 +190,6 @@ function parseHttpAuthFromConfig(staging: Remote | undefined): Remote["httpAuth"
   };
 }
 
-function maskHttpAuthPassword(password: string): string {
-  if (password.length <= 4) return "••••";
-  return `${"•".repeat(Math.min(12, password.length - 4))}${password.slice(-4)}`;
-}
-
 function defaults(): WizardData {
   const ex = EXAMPLE_WP_DEV_CONFIG;
   return {
@@ -217,16 +234,8 @@ function toJson(
     };
     if (!opts?.keepHttpAuth) {
       delete out.httpAuth;
-    } else if (out.httpAuth) {
-      if (!out.httpAuth.password?.trim()) {
-        out.httpAuth = {
-          ...out.httpAuth,
-          password: generateHttpAuthPassword(),
-        };
-      }
-      if (!out.httpAuth.username?.trim()) {
-        out.httpAuth = { ...out.httpAuth, username: "staging" };
-      }
+    } else if (out.httpAuth && (!out.httpAuth.password?.trim() || !out.httpAuth.username?.trim())) {
+      delete out.httpAuth;
     }
     return out;
   };
@@ -258,18 +267,6 @@ function toJson(
 
 const DRAFT_KEY = "wpdev-wizard-draft";
 
-function checklistTone(status: ChecklistStatus): string {
-  if (status === "done") return "text-emerald-700 dark:text-emerald-300";
-  if (status === "warn") return "text-amber-700 dark:text-amber-300";
-  return "text-slate-600 dark:text-slate-300";
-}
-
-function checklistBadge(status: ChecklistStatus): string {
-  if (status === "done") return "OK";
-  if (status === "warn") return "Check";
-  return "TODO";
-}
-
 function alignLocalUrlToCurrentBrowser(url: string): { value: string; changed: boolean } {
   try {
     const saved = new URL(url);
@@ -289,7 +286,7 @@ function alignLocalUrlToCurrentBrowser(url: string): { value: string; changed: b
   }
 }
 
-export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = {}) {
+export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "http-auth" } = {}) {
   const { authenticated, authVersion, requestUnlock } = useAdminAuth();
   const {
     terminalAuth,
@@ -300,7 +297,21 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
   const [data, setData] = useState<WizardData>(defaults);
   /** Full on-disk config so Wizard save does not drop unknown keys (e.g. sync.*). */
   const [existingConfig, setExistingConfig] = useState<Record<string, unknown> | null>(null);
-  const [hasStagingServer, setHasStagingServer] = useState(false);
+  const [labOn, setLabOn] = useState(false);
+  const [serverOn, setServerOn] = useState(false);
+  const [stagingPick, setStagingPick] = useState<"lab" | "server">("server");
+  const stagingChoice: StagingChoice =
+    labOn && serverOn
+      ? stagingPick === "lab"
+        ? "localhost"
+        : "server"
+      : labOn
+        ? "localhost"
+        : serverOn
+          ? "server"
+          : "skip";
+  const [savedStagingHost, setSavedStagingHost] = useState("");
+  const hasStagingServer = stagingChoice !== "skip";
   const [httpAuthPasswordVisible, setHttpAuthPasswordVisible] = useState(false);
   const [useProviderIntegration, setUseProviderIntegration] = useState(false);
   const [terminalAuthDraft, setTerminalAuthDraft] = useState("");
@@ -313,18 +324,7 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
   const [providerApiTestBusy, setProviderApiTestBusy] = useState(false);
   const [providerKeySaveBusy, setProviderKeySaveBusy] = useState(false);
   const [providerKeySaveMessage, setProviderKeySaveMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
-  const [sslCheckBusy, setSslCheckBusy] = useState(false);
-  const [domainCheckBusy, setDomainCheckBusy] = useState(false);
-  const [domainCheckResult, setDomainCheckResult] = useState<DomainCheckResult>(null);
-  const [readinessBusy, setReadinessBusy] = useState(false);
   const [dbCheckBusy, setDbCheckBusy] = useState(false);
-  const [stagingChecksBusy, setStagingChecksBusy] = useState(false);
-  const [stagingChecks, setStagingChecks] = useState<null | {
-    path: "ok" | "fail";
-    https: "ok" | "fail" | "skip";
-    domain: "ok" | "fail" | "skip";
-    db: "ok" | "fail" | "skip";
-  }>(null);
   const [dbCheckMessage, setDbCheckMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [dbSaveBusy, setDbSaveBusy] = useState(false);
   const [dbSaveMessage, setDbSaveMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
@@ -466,7 +466,28 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
                 ? { account: String((loaded.simply as { account: string }).account) }
                 : undefined,
           });
-          setHasStagingServer(!String((loaded.staging as Remote)?.host ?? "").includes("example.invalid"));
+          const loadedStagingHost = String((loaded.staging as Remote)?.host ?? "");
+          setSavedStagingHost(loadedStagingHost);
+          const choice = stagingChoiceFromHost(loadedStagingHost);
+          const own = readOwnStaging();
+          const labRemembered = localStorage.getItem(LAB_FLAG) === "1";
+          setLabOn(choice === "localhost" || labRemembered);
+          setServerOn(choice === "server" || (choice === "localhost" && Boolean(own?.host)));
+          setStagingPick(choice === "localhost" ? "lab" : "server");
+          if (choice === "localhost") {
+            setData((current) => ({
+              ...current,
+              staging: {
+                ...current.staging,
+                host: own?.host ?? "",
+                user: own?.user ?? "",
+                path: own?.path ?? "",
+                url: own?.url ?? "",
+                port: typeof own?.port === "number" ? own.port : undefined,
+                identityFile: own?.identityFile ?? "",
+              },
+            }));
+          }
           setUseProviderIntegration(Boolean(loaded.simply));
           if (aligned.changed) {
             setAlert({
@@ -751,14 +772,16 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
               tone: ok ? "success" : "error",
               text:
                 (ok
-                  ? action === "generate_keypair"
+                  ? action === "generate_keypair" || action === "show_host_pubkey"
                     ? "Public key is in the output below. Upload that file to the hosting SSH keys."
                     : action === "ssh_test" || action === "wpdev_doctor"
                     ? "Path check passed. Remote path looks like this site’s WordPress root."
                     : "Command completed successfully."
-                  : action === "generate_keypair"
+                  : action === "generate_keypair" || action === "show_host_pubkey"
                     ? "No public key on this computer yet. Create it with the command in the list, then show the key again."
-                    : `Command failed (exit ${status.exitCode ?? 1}). Fix path/SSH, then re-run Verify path.`) +
+                    : action.startsWith("wpdev_staging_http_auth")
+                      ? "The staging password was not changed on a server."
+                      : `Command failed (exit ${status.exitCode ?? 1}). Fix path/SSH, then re-run Verify path.`) +
                 "\n\nSee output in the command output panel below.",
             });
             return ok;
@@ -843,67 +866,6 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
 
   const buildKeypairCommand = (): string => "show ~/.ssh/id_ed25519.pub from this computer";
 
-  const runStagingChecks = async () => {
-    setStagingChecksBusy(true);
-    setAlert(null);
-    const pathOk = await runTerminalCommand(buildSshTestCommand("staging"), "plain", "ssh_test", {
-      user: data.staging.user.trim(),
-      host: data.staging.host.trim(),
-      path: data.staging.path.trim(),
-      port: data.staging.port != null ? String(data.staging.port) : "",
-      identityFile: data.staging.identityFile?.trim() ?? "",
-      env: "staging",
-    });
-    if (!pathOk) {
-      setStagingChecks({ path: "fail", https: "skip", domain: "skip", db: "skip" });
-      setAlert({
-        tone: "error",
-        text: "Staging path check failed. Fix SSH and the WordPress path, then run the check again.",
-      });
-      setStagingChecksBusy(false);
-      return;
-    }
-    let https: "ok" | "fail" | "skip" = "skip";
-    let domain: "ok" | "fail" | "skip" = "skip";
-    let db: "ok" | "fail" | "skip" = "skip";
-    const url = data.staging.url.trim();
-    if (url) {
-      const httpsRes = await checkStagingHttps({ url });
-      https = httpsRes.ok && httpsRes.https.ok ? "ok" : "fail";
-      const domainRes = await checkStagingDomain({ url });
-      domain =
-        domainRes.ok && domainRes.dns.ok && domainRes.https.ok ? "ok" : "fail";
-    }
-    const dbHost = data.staging.db?.host?.trim() || "";
-    const dbName = data.staging.db?.name?.trim() || "";
-    const dbUser = data.staging.db?.user?.trim() || "";
-    const dbPass = data.staging.db?.password || "";
-    if (dbHost && dbName && dbUser && dbPass) {
-      const dbRes = await checkStagingDbConnection({
-        host: dbHost,
-        name: dbName,
-        user: dbUser,
-        password: dbPass,
-        port: 3306,
-      });
-      db = dbRes.ok ? "ok" : "fail";
-    }
-    setStagingChecks({ path: pathOk ? "ok" : "fail", https, domain, db });
-    const failed = [
-      pathOk ? null : "path",
-      https === "fail" ? "HTTPS" : null,
-      domain === "fail" ? "domain" : null,
-      db === "fail" ? "database" : null,
-    ].filter(Boolean);
-    setAlert({
-      tone: failed.length ? "error" : "success",
-      text: failed.length
-        ? `Staging check failed: ${failed.join(", ")}. Open individual checks for the detail.`
-        : "Staging check passed.",
-    });
-    setStagingChecksBusy(false);
-  };
-
   const onSave = async () => {
     setSaving(true);
     setAlert(null);
@@ -942,17 +904,54 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
           return;
         }
       }
-      const staging = hasStagingServer
-        ? {
-            ...data.staging,
-            httpAuth:
-              data.staging.httpAuth?.enabled === false
-                ? { ...(data.staging.httpAuth ?? defaultHttpAuth()), enabled: false }
-                : data.staging.httpAuth?.username && data.staging.httpAuth.password
-                  ? { ...data.staging.httpAuth, enabled: true }
-                  : defaultHttpAuth(),
-          }
-        : { ...STAGING_PLACEHOLDER, user: production.user || data.staging.user || "deploy" };
+      if (stagingChoice === "server") {
+        const entered = data.staging;
+        if (
+          !entered.host.trim() ||
+          entered.host.includes("example.invalid") ||
+          !entered.user.trim() ||
+          !entered.path.trim() ||
+          !entered.url.trim()
+        ) {
+          setAlert({
+            tone: "error",
+            text: "Fill the staging SSH host, user, WordPress path, and site URL, or turn the server off.",
+          });
+          return;
+        }
+      }
+      try {
+        localStorage.setItem(LAB_FLAG, labOn ? "1" : "0");
+        if (data.staging.host.trim() && !isLoopbackHost(data.staging.host)) {
+          localStorage.setItem(
+            OWN_STAGING_KEY,
+            JSON.stringify({
+              host: data.staging.host,
+              user: data.staging.user,
+              path: data.staging.path,
+              url: data.staging.url,
+              port: data.staging.port,
+              identityFile: data.staging.identityFile,
+            }),
+          );
+        }
+      } catch {
+        // The browser can refuse storage. The saved staging target still writes.
+      }
+      const staging =
+        stagingChoice === "server"
+          ? { ...data.staging }
+          : stagingChoice === "localhost"
+            ? {
+                ...data.staging,
+                host: LOCALHOST_STAGING.host,
+                port: LOCALHOST_STAGING.port,
+                user: LOCALHOST_STAGING.user,
+                path: LOCALHOST_STAGING.path,
+                url: LOCALHOST_STAGING.url,
+                identityFile: LOCALHOST_STAGING.identityFile,
+              }
+            : { ...STAGING_PLACEHOLDER, user: production.user || data.staging.user || "deploy" };
       const payload = toJson({ ...data, staging, production }, existingConfig);
       const res = await saveWpDevConfig(payload);
       if (!res.ok) {
@@ -966,6 +965,7 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
         });
         return;
       }
+      setSavedStagingHost(staging.host);
       let extra = "";
       if (useProviderIntegration && data.simply?.account && providerApiKey.trim()) {
         const keyRes = await saveDockerEnvSecrets({
@@ -1026,78 +1026,12 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
   const input =
     "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100";
 
-  const stagingDb = data.staging.db;
-  const productionDb = data.production.db;
-  const checklist: { status: ChecklistStatus; label: string; detail: string }[] = [
-    {
-      status: hasStagingServer ? "done" : ("todo" as ChecklistStatus),
-      label: "Real staging server enabled",
-      detail: hasStagingServer ? "Using real staging host/path/url." : "Enable real staging server first.",
-    },
-    {
-      status:
-        data.staging.host.trim() && data.staging.user.trim() && data.staging.path.trim() && data.staging.url.trim()
-          ? ("done" as ChecklistStatus)
-          : ("todo" as ChecklistStatus),
-      label: "Staging SSH + URL configured",
-      detail: "Need staging.host, staging.user, staging.path, staging.url.",
-    },
-    {
-      status:
-        stagingDb?.host?.trim() &&
-        stagingDb?.name?.trim() &&
-        stagingDb?.user?.trim() &&
-        stagingDb?.password?.trim()
-          ? ("done" as ChecklistStatus)
-          : ("todo" as ChecklistStatus),
-      label: "Dedicated staging DB configured",
-      detail: "Need staging.db.host/name/user/password for one-command push bootstrap.",
-    },
-    {
-      status:
-        stagingDb?.host?.trim() &&
-        stagingDb?.name?.trim() &&
-        productionDb?.host?.trim() &&
-        productionDb?.name?.trim() &&
-        stagingDb.host.trim() === productionDb.host.trim() &&
-        stagingDb.name.trim() === productionDb.name.trim()
-          ? ("warn" as ChecklistStatus)
-          : ("done" as ChecklistStatus),
-      label: "Staging DB is different from production DB",
-      detail:
-        "Using same DB host+name as production is unsafe. Staging should use its own database.",
-    },
-    {
-      status:
-        data.staging.path.trim().startsWith("/") &&
-        !data.staging.path.trim().includes("/public_html")
-          ? ("warn" as ChecklistStatus)
-          : ("done" as ChecklistStatus),
-      label: "Staging path format looks compatible",
-      detail:
-        "On shared hosting, a relative path like `staging` often works better than `/staging`.",
-    },
-    {
-      status: !hasStagingServer
-        ? ("done" as ChecklistStatus)
-        : pathVerified.staging
-          ? ("done" as ChecklistStatus)
-          : ("todo" as ChecklistStatus),
-      label: "Staging WordPress path verified on server",
-      detail: pathVerified.staging
-        ? "SSH/path check passed for this site’s wp-config.php directory."
-        : "Run Verify path (staging) after saving host, user, and path — refuses parent folders and WP-dev in docroot.",
-    },
-    {
-      status:
-        /^https:\/\//i.test(data.staging.url.trim()) && data.staging.url.includes(".")
-          ? ("done" as ChecklistStatus)
-          : ("todo" as ChecklistStatus),
-      label: "Staging URL is HTTPS",
-      detail: "Expected e.g. https://staging.example.com",
-    },
-  ];
-  const readinessBlocking = checklist.filter((x) => x.status === "todo");
+  const ownServerReady =
+    Boolean(data.staging.host.trim()) &&
+    !data.staging.host.includes("example.invalid") &&
+    Boolean(data.staging.user.trim()) &&
+    Boolean(data.staging.path.trim()) &&
+    Boolean(data.staging.url.trim());
   const localUrlLooksValid = (() => {
     try {
       const u = new URL(data.local.url.trim());
@@ -1139,6 +1073,132 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
         </div>
       );
     })();
+
+  const authOn = data.staging.httpAuth?.enabled === true;
+  const stagingPasswordFields = !hasStagingServer ? (
+    <p className="text-sm text-slate-600 dark:text-slate-300">Add a staging server on Environments first.</p>
+  ) : (
+      <div className="space-y-4">
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          Visitors sign in before they see staging. Pull and push do not use this password.
+        </p>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="rounded border-slate-300"
+            checked={authOn}
+            onChange={(e) => {
+              const enabled = e.target.checked;
+              setData((d) => ({
+                ...d,
+                staging: {
+                  ...d.staging,
+                  httpAuth: { ...(d.staging.httpAuth ?? defaultHttpAuth()), enabled },
+                },
+              }));
+            }}
+          />
+          Ask for a password on the staging site
+        </label>
+        <label className="block">
+          <span className="text-xs font-medium text-slate-600 dark:text-slate-400">Username</span>
+          <input
+            className={input}
+            value={data.staging.httpAuth?.username ?? "staging"}
+            onChange={(e) =>
+              setData((d) => ({
+                ...d,
+                staging: {
+                  ...d.staging,
+                  httpAuth: { ...(d.staging.httpAuth ?? defaultHttpAuth()), username: e.target.value },
+                },
+              }))
+            }
+          />
+        </label>
+        <label className="block">
+          <span className="text-xs font-medium text-slate-600 dark:text-slate-400">Password</span>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <input
+              className={input}
+              type={httpAuthPasswordVisible ? "text" : "password"}
+              value={data.staging.httpAuth?.password ?? ""}
+              onChange={(e) =>
+                setData((d) => ({
+                  ...d,
+                  staging: {
+                    ...d.staging,
+                    httpAuth: { ...(d.staging.httpAuth ?? defaultHttpAuth()), password: e.target.value },
+                  },
+                }))
+              }
+            />
+            <button
+              type="button"
+              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium dark:border-slate-600 dark:bg-slate-800"
+              onClick={() => setHttpAuthPasswordVisible((v) => !v)}
+            >
+              {httpAuthPasswordVisible ? "Hide" : "Show"}
+            </button>
+            <button
+              type="button"
+              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium dark:border-slate-600 dark:bg-slate-800"
+              onClick={() =>
+                setData((d) => ({
+                  ...d,
+                  staging: {
+                    ...d.staging,
+                    httpAuth: { ...(d.staging.httpAuth ?? defaultHttpAuth()), password: generateHttpAuthPassword() },
+                  },
+                }))
+              }
+            >
+              Generate
+            </button>
+          </div>
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => void onSave()}
+            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white dark:bg-slate-100 dark:text-slate-900"
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+            onClick={() => {
+              if (savedStagingHost.trim().toLowerCase().endsWith(".invalid") || !savedStagingHost.trim()) {
+                setAlert({
+                  tone: "error",
+                  text: "Save on the last step first. The password is applied on the staging server that is saved. Localhost staging is 127.0.0.1 after that save.",
+                });
+                return;
+              }
+              void runTerminalCommand(
+                authOn
+                  ? "npm run wp-dev -- staging-http-auth enable"
+                  : "npm run wp-dev -- staging-http-auth disable",
+                "plain",
+                authOn ? "wpdev_staging_http_auth_enable" : "wpdev_staging_http_auth_disable",
+              );
+            }}
+          >
+            {authOn ? "Turn on" : "Turn off"}
+          </button>
+        </div>
+      </div>
+  );
+
+  if (surface === "http-auth") {
+    return (
+      <div className="space-y-4">
+        {alertBox}
+        {stagingPasswordFields}
+      </div>
+    );
+  }
 
   return (
     <div className="w-full space-y-6">
@@ -1287,7 +1347,7 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
           <div>
             <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Project files</h2>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Compose paths, the terminal login, and DNS. The site and the servers stay on Setup.
+              Compose paths, the terminal login, and DNS. The site and the servers stay on Environments.
             </p>
           </div>
           <details open className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
@@ -1455,16 +1515,38 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
               )}
           </label>
           <p className="text-xs text-slate-500">
-            Terminal commands run from Advanced → Terminal. Output from buttons on this page shows in the panel above.
+            The shell is under Dev Tools → Terminal. Output from buttons on this page shows in the panel above.
           </p>
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-200">
             <p className="font-semibold text-slate-800 dark:text-slate-100">SSH key setup (required)</p>
             <p className="mt-1 font-semibold text-amber-700 dark:text-amber-300">
               Create the key on this computer, then upload <code>~/.ssh/id_ed25519.pub</code> to your hosting SSH keys before pull/push.
             </p>
+            <figure className="mt-3" aria-label="Where the SSH key goes">
+              <div className="grid gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-stretch">
+                <div className="rounded border border-slate-200 bg-white p-2 dark:border-slate-600 dark:bg-slate-800">
+                  <p className="font-semibold text-slate-800 dark:text-slate-100">This computer</p>
+                  <p className="mt-1">Private key stays here.</p>
+                  <p className="mt-1 font-mono">~/.ssh/id_ed25519</p>
+                </div>
+                <p className="self-center text-center text-sm font-semibold text-slate-500" aria-hidden="true">
+                  →
+                </p>
+                <div className="rounded border border-slate-200 bg-white p-2 dark:border-slate-600 dark:bg-slate-800">
+                  <p className="font-semibold text-slate-800 dark:text-slate-100">Hosting panel</p>
+                  <p className="mt-1">Paste the public key only.</p>
+                  <p className="mt-1 font-mono">id_ed25519.pub</p>
+                </div>
+              </div>
+              <figcaption className="mt-2 text-slate-600 dark:text-slate-300">
+                The word in quotes is a label stored on the key. Type the login in the user and host fields above.
+                Simply uses the account user and <span className="font-mono">ssh.simply.com</span>. Hetzner uses{" "}
+                <span className="font-mono">root</span> and the server IP.
+              </figcaption>
+            </figure>
             <ol className="mt-2 list-inside list-decimal space-y-1">
               <li>
-                On this computer: <code>ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -C &quot;you@host&quot;</code>
+                On this computer: <code>ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -C &quot;label&quot;</code>
               </li>
               <li>Show SSH public key reads that file. It does not create a key.</li>
               <li>Add <code>~/.ssh/id_ed25519.pub</code> to your hosting SSH keys in the control panel.</li>
@@ -1474,7 +1556,7 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => void runTerminalCommand(buildKeypairCommand(), "plain", "generate_keypair")}
+                onClick={() => void runTerminalCommand(buildKeypairCommand(), "plain", "show_host_pubkey")}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
               >
                 Show SSH public key
@@ -1581,496 +1663,251 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
       {surface === "setup" && step === STAGING_STEP && (
         <div className="space-y-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Staging server</h2>
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Staging</h2>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Optional second remote (SSH + URL) for preview before production. Turn on the checkbox
-              to enter host, path, HTTP auth, and DNS helpers — or continue without staging.
+              Turn on the localhost lab, your own server, or both. WP-dev Local stays this site.
             </p>
           </div>
-          {!hasStagingServer ? (
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900/40">
-              <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                Staging is optional for localhost sync from production.
-              </p>
-              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                Check the box below when you have a separate staging host. You can return here anytime
-                via the <strong>Staging</strong> step above.
-              </p>
+          <div className="flex flex-wrap gap-2">
+            <label
+              className={`min-w-[11rem] cursor-pointer rounded-xl border px-3 py-2.5 text-left ${
+                labOn
+                  ? "border-brand-600 bg-brand-50"
+                  : "border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={labOn}
+                  aria-label="Localhost lab"
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    logAdmin("info", `Wizard: localhost lab → ${on ? "on" : "off"}`);
+                    setLabOn(on);
+                    if (on && !serverOn) setStagingPick("lab");
+                  }}
+                  className="rounded border-slate-300"
+                />
+                <span className="block text-sm font-semibold text-slate-900 dark:text-white">Localhost lab</span>
+              </span>
+              <span className="mt-0.5 block pl-6 text-xs text-slate-500">WordPress on this computer</span>
+            </label>
+            <label
+              className={`min-w-[11rem] cursor-pointer rounded-xl border px-3 py-2.5 text-left ${
+                serverOn
+                  ? "border-brand-600 bg-brand-50"
+                  : "border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={serverOn}
+                  aria-label="My own server"
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    logAdmin("info", `Wizard: own staging server → ${on ? "on" : "off"}`);
+                    setServerOn(on);
+                    if (on && !labOn) setStagingPick("server");
+                    if (on) {
+                      setData((d) => {
+                        if (!d.staging.host.includes("example.invalid") && !isLoopbackHost(d.staging.host)) return d;
+                        return { ...d, staging: { ...d.staging, host: "", user: "", path: "", url: "" } };
+                      });
+                    }
+                  }}
+                  className="rounded border-slate-300"
+                />
+                <span className="block text-sm font-semibold text-slate-900 dark:text-white">My own server</span>
+              </span>
+              <span className="mt-0.5 block pl-6 text-xs text-slate-500">SSH host, user, path, and URL</span>
+            </label>
+          </div>
+          {labOn && serverOn ? (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-slate-600 dark:text-slate-300">Staging uses</span>
               <button
                 type="button"
-                onClick={goNext}
-                className="mt-3 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                  stagingPick === "lab"
+                    ? "border-brand-600 bg-brand-50 text-brand-700"
+                    : "border-slate-300 bg-white text-slate-800 dark:border-slate-600 dark:bg-slate-900"
+                }`}
+                onClick={() => setStagingPick("lab")}
               >
-                Continue without staging →
+                Localhost lab
+              </button>
+              <button
+                type="button"
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                  stagingPick === "server"
+                    ? "border-brand-600 bg-brand-50 text-brand-700"
+                    : "border-slate-300 bg-white text-slate-800 dark:border-slate-600 dark:bg-slate-900"
+                }`}
+                onClick={() => setStagingPick("server")}
+              >
+                My own server
               </button>
             </div>
           ) : null}
-          <label className="flex items-center gap-2 rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm dark:border-brand-900 dark:bg-brand-950/40">
-            <input
-              type="checkbox"
-              checked={hasStagingServer}
-              onChange={(e) => {
-                const v = e.target.checked;
-                logAdmin("info", `Wizard: staging server toggle → ${v ? "real" : "placeholder"}`);
-                setHasStagingServer(v);
-                if (v) {
-                  setData((d) => ({
-                    ...d,
-                    staging: {
-                      ...d.staging,
-                      httpAuth: d.staging.httpAuth?.username
-                        ? { ...d.staging.httpAuth, enabled: d.staging.httpAuth.enabled !== false }
-                        : defaultHttpAuth(),
-                    },
-                  }));
-                }
-              }}
-              className="rounded border-slate-300"
-            />
-            <span>
-              <span className="font-semibold text-slate-900 dark:text-white">
-                I have a real staging server (SSH + DNS)
-              </span>
-              <span className="mt-0.5 block text-xs text-slate-600 dark:text-slate-400">
-                Shows staging.host / user / path / url and HTTP password protection below.
-              </span>
-            </span>
-          </label>
-          {hasStagingServer ? (
-            <div className="space-y-3">
-              {(["host", "user", "path", "url"] as const).map((key) => (
-                <label key={key} className="block capitalize">
-                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">staging.{key}</span>
+          {labOn ? (
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-200">
+              <p>Localhost lab is a WordPress site on this computer, at {LOCALHOST_STAGING.url}.</p>
+              <p>
+                SSH is {LOCALHOST_STAGING.host}, port {LOCALHOST_STAGING.port}, user {LOCALHOST_STAGING.user}, path{" "}
+                {LOCALHOST_STAGING.path}.
+              </p>
+              <p>
+                Start it once from the project folder with{" "}
+                <code className="rounded bg-white px-1 dark:bg-slate-900">./infra/lab-up.sh</code>. Save on the last
+                step stores this connection.
+              </p>
+            </div>
+          ) : null}
+          {serverOn ? (
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(
+                  [
+                    ["host", "SSH host", "ssh.example.com"],
+                    ["user", "SSH user", "deploy"],
+                    ["path", "WordPress path", "/var/www/example"],
+                    ["url", "Site URL", "https://staging.example.com"],
+                  ] as const
+                ).map(([key, label, hint]) => (
+                  <label key={key} className="block">
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-400">{label}</span>
+                    <input
+                      className={input}
+                      value={data.staging[key]}
+                      placeholder={hint}
+                      onChange={(e) => patchRemote("staging", key, e.target.value)}
+                    />
+                  </label>
+                ))}
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">SSH port</span>
                   <input
                     className={input}
-                    value={data.staging[key]}
-                    onChange={(e) => patchRemote("staging", key, e.target.value)}
+                    type="number"
+                    min={1}
+                    max={65535}
+                    placeholder="22"
+                    value={data.staging.port ?? ""}
+                    onChange={(e) => patchRemotePort("staging", e.target.value)}
                   />
                 </label>
-              ))}
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-200">
-                <label className="flex items-start gap-2 text-sm text-slate-800 dark:text-slate-100">
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">SSH key</span>
                   <input
-                    type="checkbox"
-                    className="mt-0.5 rounded border-slate-300"
-                    checked={data.staging.httpAuth?.enabled !== false}
-                    onChange={(e) => {
-                      const enabled = e.target.checked;
-                      setData((d) => ({
-                        ...d,
-                        staging: {
-                          ...d.staging,
-                          httpAuth: {
-                            ...(d.staging.httpAuth ?? defaultHttpAuth()),
-                            enabled,
-                          },
-                        },
-                      }));
-                    }}
+                    className={input}
+                    value={data.staging.identityFile ?? ""}
+                    placeholder="~/.ssh/id_ed25519"
+                    onChange={(e) => patchRemote("staging", "identityFile", e.target.value)}
                   />
-                  <span>
-                    <span className="font-semibold">Protect staging with HTTP user/password</span>
-                    <span className="mt-0.5 block text-xs font-normal text-slate-600 dark:text-slate-400">
-                      Recommended. Visitors must sign in before seeing the site (Apache{" "}
-                      <code className="text-[11px]">.htaccess</code>). SSH sync does not use this password.
-                    </span>
-                  </span>
                 </label>
-                {data.staging.httpAuth?.enabled !== false && (
-                  <div className="mt-3 space-y-2 border-t border-slate-200 pt-3 dark:border-slate-700">
-                    <label className="block">
-                      <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                        Username
-                      </span>
-                      <input
-                        className={input}
-                        value={data.staging.httpAuth?.username ?? "staging"}
-                        onChange={(e) =>
-                          setData((d) => ({
-                            ...d,
-                            staging: {
-                              ...d.staging,
-                              httpAuth: {
-                                ...(d.staging.httpAuth ?? defaultHttpAuth()),
-                                username: e.target.value,
-                              },
-                            },
-                          }))
-                        }
-                      />
-                    </label>
-                    <div>
-                      <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                        Password
-                      </span>
-                      <div className="mt-1 flex flex-wrap items-center gap-2">
-                        <code className="rounded bg-white px-2 py-1 text-xs dark:bg-slate-800">
-                          {httpAuthPasswordVisible
-                            ? data.staging.httpAuth?.password ?? ""
-                            : maskHttpAuthPassword(data.staging.httpAuth?.password ?? "")}
-                        </code>
-                        <button
-                          type="button"
-                          className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium dark:border-slate-600 dark:bg-slate-800"
-                          onClick={() => setHttpAuthPasswordVisible((v) => !v)}
-                        >
-                          {httpAuthPasswordVisible ? "Hide" : "Reveal"}
-                        </button>
-                        <button
-                          type="button"
-                          className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium dark:border-slate-600 dark:bg-slate-800"
-                          onClick={() => {
-                            const pw = data.staging.httpAuth?.password ?? "";
-                            void navigator.clipboard?.writeText(pw);
-                          }}
-                        >
-                          Copy
-                        </button>
-                        <button
-                          type="button"
-                          className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium dark:border-slate-600 dark:bg-slate-800"
-                          onClick={() =>
-                            setData((d) => ({
-                              ...d,
-                              staging: {
-                                ...d.staging,
-                                httpAuth: {
-                                  ...(d.staging.httpAuth ?? defaultHttpAuth()),
-                                  password: generateHttpAuthPassword(),
-                                },
-                              },
-                            }))
-                          }
-                        >
-                          Regenerate
-                        </button>
-                      </div>
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      After Save, apply on the server:{" "}
-                      <code className="text-[11px]">npm run wp-dev -- staging-http-auth enable</code>
-                    </p>
-                    <button
-                      type="button"
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                      onClick={() =>
-                        void runTerminalCommand(
-                          "npm run wp-dev -- staging-http-auth enable",
-                          "plain",
-                          "wpdev_staging_http_auth_enable",
-                        )
-                      }
-                    >
-                      Apply HTTP auth on staging
-                    </button>
-                  </div>
-                )}
               </div>
-              <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs dark:border-slate-700 dark:bg-slate-900/40">
-                <p className="font-semibold text-slate-800 dark:text-slate-100">Staging check</p>
-                <p className="mt-1 text-slate-600 dark:text-slate-300">
-                  Read-only. Checks the WordPress path over SSH, then HTTPS and DNS when a staging URL is set, then the
-                  database when host, name, user, and password are filled. Saving the database and applying HTTP auth
-                  stay on their own buttons.
-                </p>
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  disabled={stagingChecksBusy}
-                  className="mt-2 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
-                  onClick={() => void runStagingChecks()}
+                  disabled={!ownServerReady || Boolean(terminalRun?.running)}
+                  className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={() =>
+                    void runTerminalCommand(buildSshTestCommand("staging"), "plain", "ssh_test", {
+                      user: data.staging.user.trim(),
+                      host: data.staging.host.trim(),
+                      path: data.staging.path.trim(),
+                      port: data.staging.port != null ? String(data.staging.port) : "",
+                      identityFile: data.staging.identityFile?.trim() ?? "",
+                      env: "staging",
+                    })
+                  }
                 >
-                  {stagingChecksBusy ? "Checking staging..." : "Run staging check"}
+                  {terminalRun?.running ? "Checking…" : "Check connection"}
                 </button>
-                {stagingChecks && (
-                  <ul className="mt-2 space-y-1 text-slate-700 dark:text-slate-200">
-                    <li>Path: {stagingChecks.path === "ok" ? "passed" : "failed"}</li>
-                    <li>
-                      HTTPS:{" "}
-                      {stagingChecks.https === "skip"
-                        ? "skipped (no URL)"
-                        : stagingChecks.https === "ok"
-                          ? "passed"
-                          : "failed"}
-                    </li>
-                    <li>
-                      Domain:{" "}
-                      {stagingChecks.domain === "skip"
-                        ? "skipped (no URL)"
-                        : stagingChecks.domain === "ok"
-                          ? "passed"
-                          : "failed"}
-                    </li>
-                    <li>
-                      Database:{" "}
-                      {stagingChecks.db === "skip"
-                        ? "skipped (credentials incomplete)"
-                        : stagingChecks.db === "ok"
-                          ? "passed"
-                          : "failed"}
-                    </li>
-                  </ul>
-                )}
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                  {pathVerified.staging
+                    ? "Connected. The path is the WordPress root."
+                    : ownServerReady
+                      ? "Not checked yet."
+                      : "Enter host, user, path, and URL, then check the connection."}
+                </p>
               </div>
-              <details className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-200">
-                <summary className="cursor-pointer font-semibold text-slate-800 dark:text-slate-100">
-                  Individual checks
-                </summary>
-                <p className="mt-2 font-semibold text-amber-700 dark:text-amber-300">
-                  Required: ensure this key is uploaded on the staging host too (or shared host account) before pull/push.
-                </p>
-                <p className="mt-1">
-                  Verifies SSH <strong>and</strong> that staging.path is this site’s WordPress root (has
-                  wp-config.php; refuses parent folders and WP-dev tooling in the docroot).
-                </p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void runTerminalCommand(buildSshTestCommand("staging"), "plain", "ssh_test", {
-                        user: data.staging.user.trim(),
-                        host: data.staging.host.trim(),
-                        path: data.staging.path.trim(),
-                        port: data.staging.port != null ? String(data.staging.port) : "",
-                        identityFile: data.staging.identityFile?.trim() ?? "",
-                        env: "staging",
-                      })
-                    }
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                  >
-                    Verify path (staging)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void runTerminalCommand(
-                        "npm run wp-dev -- doctor staging --http",
-                        "plain",
-                        "wpdev_doctor",
-                        { env: "staging" },
-                      )
-                    }
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                  >
-                    Full doctor (staging)
-                  </button>
-                  {pathVerified.staging ? (
-                    <span className="self-center text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                      Path verified
-                    </span>
-                  ) : null}
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Save on the last step. Pull and push are on Sync.
+              </p>
+              <div className="space-y-3 rounded-lg border border-slate-200 p-4 dark:border-slate-700">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Database</h3>
+                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                    Fill this when the first push should install WordPress. Leave it empty if staging already has a database.
+                  </p>
                 </div>
-                {terminalPrep && (
-                  <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-xs dark:border-slate-700 dark:bg-slate-900">
-                    <p className="font-semibold text-slate-800 dark:text-slate-100">
-                      Terminal command ready {terminalPrep.copied ? "(copied)" : "(copy manually)"}
-                    </p>
-                    <p className="mt-1 text-slate-600 dark:text-slate-300">{terminalPrep.message}</p>
-                  </div>
-                )}
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={sslCheckBusy}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                    onClick={async () => {
-                      setSslCheckBusy(true);
-                      try {
-                        const r = await checkStagingHttps({ url: data.staging.url.trim() || undefined });
-                        if (!r.ok) {
-                          setAlert({
-                            tone: "error",
-                            text: `Staging HTTPS check failed: ${r.error}${r.detail ? `\n${r.detail}` : ""}`,
-                          });
-                          return;
-                        }
-                        const lines = [
-                          `HTTPS ${r.url}: ${r.https.ok ? "OK" : "NOT OK"} (HTTP ${r.https.status})`,
-                          `HTTP -> HTTPS redirect: ${r.http.redirectsToHttps ? "YES" : "NO"} (HTTP ${r.http.status})`,
-                        ];
-                        if (!r.http.redirectsToHttps) {
-                          lines.push("Tip: configure redirect from http to https in hosting settings.");
-                        }
-                        if (!r.https.ok) {
-                          lines.push(
-                            "Tip: ensure SSL cert is issued for staging hostname and DNS has propagated.",
-                          );
-                        }
-                        setAlert({
-                          tone: r.https.ok ? "success" : "info",
-                          text: lines.join("\n"),
-                        });
-                      } finally {
-                        setSslCheckBusy(false);
-                      }
-                    }}
-                  >
-                    {sslCheckBusy ? "Checking HTTPS..." : "Verify staging HTTPS"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={domainCheckBusy}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                    onClick={async () => {
-                      setDomainCheckBusy(true);
-                      try {
-                        const r = await checkStagingDomain({ url: data.staging.url.trim() || undefined });
-                        if (!r.ok) {
-                          setDomainCheckResult(null);
-                          setAlert({
-                            tone: "error",
-                            text: `Staging domain check failed: ${r.error}${r.detail ? `\n${r.detail}` : ""}`,
-                          });
-                          return;
-                        }
-                        setDomainCheckResult({
-                          host: r.host,
-                          dnsOk: r.dns.ok,
-                          dnsRecords: r.dns.records,
-                          httpsOk: r.https.ok,
-                          httpsStatus: r.https.status,
-                          redirectsToHttps: r.http.redirectsToHttps,
-                          httpStatus: r.http.status,
-                          finalHostMatches: r.finalHostMatches,
-                          hints: r.hints,
-                          checkedAtIso: new Date().toISOString(),
-                        });
-                        const lines: string[] = [
-                          `Host: ${r.host}`,
-                          `DNS records found: ${r.dns.ok ? "YES" : "NO"}${r.dns.records.length ? ` (${r.dns.records.join(", ")})` : ""}`,
-                          `HTTPS reachable: ${r.https.ok ? "YES" : "NO"} (HTTP ${r.https.status})`,
-                          `HTTP -> HTTPS redirect: ${r.http.redirectsToHttps ? "YES" : "NO"} (HTTP ${r.http.status})`,
-                          `Final host matches staging URL: ${r.finalHostMatches ? "YES" : "NO"}`,
-                          "",
-                          ...r.hints.map((h) => `- ${h}`),
-                        ];
-                        const healthy =
-                          r.dns.ok && r.https.ok && r.http.redirectsToHttps && r.finalHostMatches;
-                        setAlert({
-                          tone: healthy ? "success" : "info",
-                          text: `Staging domain check:\n${lines.join("\n")}`,
-                        });
-                      } finally {
-                        setDomainCheckBusy(false);
-                      }
-                    }}
-                  >
-                    {domainCheckBusy ? "Checking domain..." : "Test staging domain setup"}
-                  </button>
-                </div>
-                {domainCheckResult && (
-                  <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-xs dark:border-slate-700 dark:bg-slate-900">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <p className="font-semibold text-slate-800 dark:text-slate-100">Staging domain status</p>
-                      <p className="text-[11px] text-slate-500">
-                        Checked {new Date(domainCheckResult.checkedAtIso).toLocaleString()}
-                      </p>
-                    </div>
-                    <div className="grid gap-2 md:grid-cols-2">
-                      <p className="text-slate-600 dark:text-slate-300">
-                        Host: <span className="font-medium">{domainCheckResult.host}</span>
-                      </p>
-                      <p className={domainCheckResult.dnsOk ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}>
-                        DNS: {domainCheckResult.dnsOk ? "OK" : "Missing"}
-                      </p>
-                      <p className={domainCheckResult.httpsOk ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}>
-                        HTTPS: {domainCheckResult.httpsOk ? "OK" : "Not OK"} (HTTP {domainCheckResult.httpsStatus})
-                      </p>
-                      <p className={domainCheckResult.redirectsToHttps ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}>
-                        HTTP→HTTPS: {domainCheckResult.redirectsToHttps ? "Yes" : "No"} (HTTP {domainCheckResult.httpStatus})
-                      </p>
-                      <p className={domainCheckResult.finalHostMatches ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}>
-                        Final host match: {domainCheckResult.finalHostMatches ? "Yes" : "No"}
-                      </p>
-                    </div>
-                    {domainCheckResult.dnsRecords.length > 0 && (
-                      <p className="mt-2 text-slate-600 dark:text-slate-300">
-                        DNS records: {domainCheckResult.dnsRecords.join(", ")}
-                      </p>
-                    )}
-                    <ul className="mt-2 list-inside list-disc space-y-1 text-slate-600 dark:text-slate-300">
-                      {domainCheckResult.hints.map((hint) => (
-                        <li key={hint}>{hint}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                <p className="mt-2 text-xs text-slate-500">
-                  SSL checklist: DNS for staging hostname resolves, hosting/vhost serves the hostname, cert is issued,
-                  and HTTP redirects to HTTPS.
-                </p>
-              </details>
-              <details className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-                <summary className="cursor-pointer text-xs font-medium text-slate-700 dark:text-slate-200">
-                  Required for push staging: staging.db settings
-                </summary>
-                <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
-                  Use a dedicated staging DB (own name/user/password), not the production DB. Prefix is optional:
-                  push staging will reuse your local prefix when possible, otherwise default to <code>wp_</code>.
-                </p>
-                <div className="mt-3 grid gap-3 md:grid-cols-2">
-                  {(["host", "name", "user", "password", "prefix"] as const).map((key) => (
-                    <label key={key} className="block capitalize">
-                      <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                        staging.db.{key}
-                      </span>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {(
+                    [
+                      ["host", "Host"],
+                      ["name", "Name"],
+                      ["user", "User"],
+                      ["password", "Password"],
+                      ["prefix", "Table prefix"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <label key={key} className="block">
+                      <span className="text-xs font-medium text-slate-600 dark:text-slate-400">{label}</span>
                       <input
                         className={input}
                         type={key === "password" ? "password" : "text"}
+                        placeholder={key === "prefix" ? "wp_" : ""}
                         value={String(
-                          key === "prefix"
-                            ? (data.staging.db?.prefix ?? "")
-                            : (data.staging.db?.[key] ?? ""),
+                          key === "prefix" ? (data.staging.db?.prefix ?? "") : (data.staging.db?.[key] ?? ""),
                         )}
                         onChange={(e) => patchRemoteDb("staging", key, e.target.value)}
                       />
                     </label>
                   ))}
                 </div>
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     disabled={dbSaveBusy}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
                     onClick={async () => {
                       setDbSaveBusy(true);
                       setDbSaveMessage(null);
                       try {
                         const saved = await saveStagingDbSecretsNow();
                         if (!saved.ok) {
-                          setDbSaveMessage({ tone: "error", text: `Could not save staging DB secrets: ${saved.error}` });
+                          setDbSaveMessage({ tone: "error", text: saved.error });
                           return;
                         }
-                        setDbSaveMessage({
-                          tone: "success",
-                          text: "Saved staging DB secrets to local docker/.env (gitignored).",
-                        });
+                        setDbSaveMessage({ tone: "success", text: "Database saved on this computer." });
                       } finally {
                         setDbSaveBusy(false);
                       }
                     }}
                   >
-                    {dbSaveBusy ? "Saving DB..." : "Save staging DB locally"}
+                    {dbSaveBusy ? "Saving…" : "Save database"}
                   </button>
                   <button
                     type="button"
-                    disabled={dbCheckBusy}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                    disabled={
+                      dbCheckBusy ||
+                      !data.staging.db?.host?.trim() ||
+                      !data.staging.db?.name?.trim() ||
+                      !data.staging.db?.user?.trim() ||
+                      !data.staging.db?.password
+                    }
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
                     onClick={async () => {
                       const dbHost = data.staging.db?.host?.trim() || "";
                       const dbName = data.staging.db?.name?.trim() || "";
                       const dbUser = data.staging.db?.user?.trim() || "";
                       const dbPass = data.staging.db?.password || "";
-                      if (!dbHost || !dbName || !dbUser || !dbPass) {
-                        const msg = "Fill staging.db.host, name, user, and password before running DB check.";
-                        setDbCheckMessage({ tone: "error", text: msg });
-                        setAlert({ tone: "error", text: msg });
-                        return;
-                      }
                       const saved = await saveStagingDbSecretsNow();
                       if (!saved.ok) {
-                        const msg = `Could not save staging DB secrets before check: ${saved.error}`;
-                        setDbCheckMessage({ tone: "error", text: msg });
-                        setAlert({ tone: "error", text: msg });
+                        setDbCheckMessage({ tone: "error", text: saved.error });
                         return;
                       }
                       setDbCheckMessage(null);
@@ -2083,154 +1920,38 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
                           password: dbPass,
                           port: 3306,
                         });
-                        if (r.ok) {
-                          const successText =
-                            `Staging DB connection OK (${r.database ?? "database"}).` +
-                            (r.server ? ` Server: ${r.server}` : "");
-                          setDbCheckMessage({ tone: "success", text: successText });
-                          setAlert({
-                            tone: "success",
-                            text:
-                              `Staging DB connection OK (${r.database ?? "database"}).` +
-                              (r.server ? `\nServer: ${r.server}` : ""),
-                          });
-                        } else {
-                          const errorText = `Staging DB check failed: ${r.error}${r.detail ? ` — ${r.detail}` : ""}`;
-                          setDbCheckMessage({ tone: "error", text: errorText });
-                          setAlert({
-                            tone: "error",
-                            text: `Staging DB check failed: ${r.error}${r.detail ? `\n${r.detail}` : ""}`,
-                          });
-                        }
+                        setDbCheckMessage(
+                          r.ok
+                            ? { tone: "success", text: `Connected${r.database ? ` to ${r.database}` : ""}.` }
+                            : { tone: "error", text: r.detail ? `${r.error} — ${r.detail}` : r.error },
+                        );
                       } finally {
                         setDbCheckBusy(false);
                       }
                     }}
                   >
-                    {dbCheckBusy ? "Checking DB..." : "Check staging DB connection"}
+                    {dbCheckBusy ? "Checking…" : "Check database"}
                   </button>
                 </div>
                 {dbSaveMessage && (
-                  <div
-                    className={`mt-2 rounded border px-3 py-2 text-xs ${
-                      dbSaveMessage.tone === "success"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100"
-                        : "border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-100"
-                    }`}
-                  >
+                  <p className={dbSaveMessage.tone === "success" ? "text-sm text-emerald-700 dark:text-emerald-300" : "text-sm text-red-700 dark:text-red-300"}>
                     {dbSaveMessage.text}
-                  </div>
+                  </p>
                 )}
                 {dbCheckMessage && (
-                  <div
-                    className={`mt-2 rounded border px-3 py-2 text-xs ${
-                      dbCheckMessage.tone === "success"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100"
-                        : "border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-100"
-                    }`}
-                  >
+                  <p className={dbCheckMessage.tone === "success" ? "text-sm text-emerald-700 dark:text-emerald-300" : "text-sm text-red-700 dark:text-red-300"}>
                     {dbCheckMessage.text}
-                  </div>
+                  </p>
                 )}
-              </details>
-              <details className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-                <summary className="cursor-pointer text-xs font-medium text-slate-700 dark:text-slate-200">
-                  Advanced staging SSH settings
-                </summary>
-                <div className="mt-3 grid gap-3 md:grid-cols-2">
-                  <label className="block">
-                    <span className="text-xs font-medium text-slate-600 dark:text-slate-400">staging.port (optional)</span>
-                    <input
-                      className={input}
-                      type="number"
-                      min={1}
-                      max={65535}
-                      value={data.staging.port ?? ""}
-                      onChange={(e) => patchRemotePort("staging", e.target.value)}
-                    />
-                  </label>
-                  <label className="block md:col-span-2">
-                    <span className="text-xs font-medium text-slate-600 dark:text-slate-400">staging.identityFile (optional)</span>
-                    <input
-                      className={input}
-                      value={data.staging.identityFile ?? ""}
-                      onChange={(e) => patchRemote("staging", "identityFile", e.target.value)}
-                      placeholder="~/.ssh/id_ed25519"
-                    />
-                  </label>
-                </div>
-              </details>
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900/40">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-                  Active Staging Checklist
-                </p>
-                <div className="space-y-2">
-                  {checklist.map((item) => (
-                    <div key={item.label} className="rounded border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className={checklistTone(item.status)}>{item.label}</span>
-                        <span className={`rounded px-2 py-0.5 text-[10px] font-semibold ${checklistTone(item.status)}`}>
-                          {checklistBadge(item.status)}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-slate-500 dark:text-slate-400">{item.detail}</p>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-3 rounded border border-slate-200 bg-white p-2 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-                  Save config first, then use the deploy button below.
-                </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={readinessBusy}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                    onClick={() => {
-                      setReadinessBusy(true);
-                      try {
-                        if (readinessBlocking.length === 0) {
-                          setAlert({
-                            tone: "success",
-                            text:
-                              "Staging readiness check passed.\n" +
-                              "You can run: npm run wp-dev -- push staging",
-                          });
-                          return;
-                        }
-                        const items = readinessBlocking.map((x) => `- ${x.label}: ${x.detail}`).join("\n");
-                        setAlert({
-                          tone: "error",
-                          text:
-                            "Staging readiness check failed. Fix these items first:\n" +
-                            items +
-                            "\n\nThen rerun readiness check and push staging.",
-                        });
-                      } finally {
-                        setReadinessBusy(false);
-                      }
-                    }}
-                  >
-                    {readinessBusy ? "Checking..." : "Run readiness check"}
-                  </button>
-                </div>
               </div>
-              <SyncDeployPanel
-                canRun={canRun}
-                runnerMessage={runnerMessage}
-                title="Push localhost → staging"
-                fixedEnv="staging"
-                fixedDirection="push"
-                directions={["push"]}
-                hint="First push seeds an empty server with files. If WordPress is not installed yet, complete /wp-admin/install.php on staging, then push again for the database."
-              />
             </div>
-          ) : (
-            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/50 dark:text-amber-100">
-              Staging will use RFC placeholder hosts (see README). Do not run{" "}
-              <code className="rounded bg-amber-100 px-1 dark:bg-amber-900">pull staging</code> until you replace
-              them.
-            </p>
-          )}
+          ) : null}
+          <details className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+            <summary className="cursor-pointer text-sm font-medium text-slate-800 dark:text-slate-100">
+              Password protection
+            </summary>
+            <div className="mt-3">{stagingPasswordFields}</div>
+          </details>
         </div>
       )}
 
@@ -2398,7 +2119,7 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" } = 
             <h2 className="text-lg font-semibold text-slate-900 dark:text-white">First backup</h2>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
               Take a real backup (DB + files) before you rely on Staging. This is{" "}
-              <strong>not</strong> a full-site push. Day-to-day deploys use Sync → Theme only.
+              <strong>not</strong> a full-site push. Day-to-day copies use Sync, with Theme files selected.
             </p>
           </div>
           {!canRun ? (

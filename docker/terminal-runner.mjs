@@ -16,6 +16,7 @@ import { stripControlChars, sanitizeArgsForLog } from "./runner-log-utils.mjs";
 import { readRemoteEnv, sshOptsShell } from "./runner-remote-env.mjs";
 import { logPathForWorkdir, logDirForWorkdir, LOG_DIR_NAME, LOG_FILE_NAME } from "./runner-log-constants.mjs";
 import { SHOW_HOST_PUBKEY } from "./show-host-pubkey.mjs";
+import { capRunnerOutput } from "./runner-output.mjs";
 
 const PORT = Number(process.env.WPDEV_TERMINAL_RUNNER_PORT || 7682);
 const AUTH = process.env.WPDEV_TERMINAL_AUTH || "wpdev:wpdev";
@@ -161,7 +162,8 @@ function isAllowedOrigin(req) {
 }
 
 function commandForAction(action, args) {
-  if (action === "generate_keypair") {
+  // The old name remains. The command only prints the existing public key.
+  if (action === "show_host_pubkey" || action === "generate_keypair") {
     return SHOW_HOST_PUBKEY;
   }
   if (action === "ssh_test") {
@@ -508,7 +510,7 @@ function startJob(command, extraEnv = {}) {
   const timeout = setTimeout(() => {
     if (job.status === "running") {
       killJobTree(job);
-      job.output = `${job.output}\n[runner] job timeout exceeded\n`.slice(-MAX_OUTPUT);
+      job.output = capRunnerOutput(job.output, "\n[runner] job timeout exceeded\n", MAX_OUTPUT);
       job.status = "done";
       job.exitCode = 124;
       job.updatedAt = Date.now();
@@ -517,7 +519,7 @@ function startJob(command, extraEnv = {}) {
   job.timeout = timeout;
   const append = (chunk) => {
     const text = Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
-    job.output = (job.output + text).slice(-MAX_OUTPUT);
+    job.output = capRunnerOutput(job.output, text, MAX_OUTPUT);
     job.updatedAt = Date.now();
   };
   child.stdout.on("data", append);
@@ -582,7 +584,7 @@ function cancelJob(id) {
   if (!job || job.status !== "running") return false;
   if (job.timeout) clearTimeout(job.timeout);
   killJobTree(job);
-  job.output = `${job.output}\n[runner] cancelled by user\n`.slice(-MAX_OUTPUT);
+  job.output = capRunnerOutput(job.output, "\n[runner] cancelled by user\n", MAX_OUTPUT);
   job.status = "done";
   job.exitCode = 130;
   job.updatedAt = Date.now();

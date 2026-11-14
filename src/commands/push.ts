@@ -41,6 +41,7 @@ import { verifyRemoteSiteUrls } from "../utils/sync-verify.js";
 import { pushExcludePatterns } from "../services/sync-excludes.js";
 import { assertHostSyncTools } from "../utils/host-prereq.js";
 import { acquireSyncLock, releaseSyncLock } from "@wpdev/sync-engine";
+import { holdServer } from "../services/server-guard.js";
 import { posixShellQuote, remoteRmFile, remoteRmRf } from "../utils/shell-quote.js";
 import {
   buildRemoteWpDevAdminProbeCommand,
@@ -98,7 +99,7 @@ async function sanitizeRemoteGeneratedAssetUrls(
     `TO_URL=${posixShellQuote(toUrl)}`,
     'countfile="${TMPDIR:-/tmp}/wpdev-asset-sanitize.$$"',
     ': > "$countfile"',
-    'for d in "$ROOT_PATH/wp-content/uploads/elementor/css" "$ROOT_PATH/wp-content/cache"; do [ -d "$d" ] || continue; find "$d" -type f \\( -name \'*.css\' -o -name \'*.js\' -o -name \'*.json\' -o -name \'*.txt\' -o -name \'*.html\' -o -name \'*.xml\' -o -name \'*.map\' \\) -exec grep -lF "$FROM_URL" {} + 2>/dev/null | while IFS= read -r f; do [ -n "$f" ] || continue; sed -i "s|$FROM_URL|$TO_URL|g" "$f" && echo x >> "$countfile"; done; done',
+    'for d in "$ROOT_PATH/wp-content/uploads/elementor/css" "$ROOT_PATH/wp-content/cache"; do [ -d "$d" ] || continue; find "$d" -type f \\( -name \'*.css\' -o -name \'*.js\' -o -name \'*.json\' -o -name \'*.txt\' -o -name \'*.html\' -o -name \'*.xml\' -o -name \'*.map\' \\) -exec grep -lF "$FROM_URL" {} + 2>/dev/null | while IFS= read -r f; do [ -n "$f" ] || continue; tmp="$f.wpdevtmp"; awk -v from="$FROM_URL" -v to="$TO_URL" \'BEGIN { if (from == "") exit 1 } { out=""; rest=$0; while ((i = index(rest, from)) > 0) { out = out substr(rest, 1, i - 1) to; rest = substr(rest, i + length(from)) } print out rest }\' "$f" > "$tmp" && mv "$tmp" "$f" && echo x >> "$countfile"; done; done',
     'changed=$(wc -l < "$countfile" | tr -d "[:space:]")',
     'rm -f "$countfile"',
     'echo "asset-url-sanitize changed_files=$changed"',
@@ -185,6 +186,8 @@ export async function cmdPush(
   let prePushBackup = "";
   let bootstrappedFreshRemote = false;
   let wpPath = remote.path;
+  let guard: Awaited<ReturnType<typeof holdServer>> | null = null;
+  let pushOk = false;
   try {
     assertLocalFreeSpace(tmpdir(), DISK_NEED.dbBackupLocal, `push ${env}`);
     await assertRemoteFreeSpace(ssh, "/tmp", DISK_NEED.dbBackupRemoteTmp, `push ${env}`);
@@ -192,6 +195,16 @@ export async function cmdPush(
     const shouldBootstrapStaging = env === "staging" && !remoteWp.installed;
     await assertRemotePathSafe(ssh, remote.path, env, {
       allowMissingWpConfig: shouldBootstrapStaging,
+    });
+    guard = await holdServer({
+      remote,
+      configDir,
+      project: config.project,
+      env,
+      wpPath: remote.path,
+      op: "push",
+      write: true,
+      ssh,
     });
     if (!remoteWp.installed && !shouldBootstrapStaging) {
       await assertRemoteWpInstalled(ssh, remote.path);
@@ -207,6 +220,7 @@ export async function cmdPush(
       ssh = await connectSsh(remote);
       await purgeRemoteWpDevAdmin(ssh, remote.path);
       if (!remote.db) {
+        pushOk = true;
         console.error(
           `Seeded files to ${env}, but remote WordPress is not installed at ${remote.path} yet.\n` +
             `Add "${env}.db" settings in wp-dev.config.json so wp-dev can create remote wp-config.php automatically,\n` +
@@ -351,8 +365,10 @@ export async function cmdPush(
       }
       throw syncErr;
     }
+    pushOk = true;
   } finally {
     ssh.dispose();
+    if (guard) await guard.complete(pushOk ? "wrote" : "drop");
   }
 
   if (prePushBackup) {

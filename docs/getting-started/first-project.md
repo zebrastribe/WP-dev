@@ -2,23 +2,17 @@
 
 Goal: WordPress running locally in under five minutes.
 
-## 1. Start the stack
+## 1. Start
 
-From the repo root (the folder with `package.json`):
+From the folder with `package.json`:
 
 ```bash
-npm run wp-dev -- up
+npm start
 ```
 
-On first run, WP-dev creates `docker/.env` from the example file and fills in security tokens automatically.
+When it says Ready, open the address it prints. The usual page is `http://localhost:8888/admin/`. You can close the terminal. WordPress keeps running.
 
-## 2. Open the setup wizard
-
-Open in your browser (default port **8888**):
-
-```
-http://localhost:8888/admin/
-```
+## 2. Follow Setup in the browser
 
 The wizard walks you through:
 
