@@ -8,7 +8,7 @@ CLI remains fully usable without this UI (`wp-dev pull|push|backup|doctor|…`).
 
 ## Open admin
 
-After `wp-dev up`:
+After `wp-dev up` / `npm start`:
 
 ```
 http://localhost:8888/admin/
@@ -20,19 +20,30 @@ http://localhost:8888/admin/
 
 | Nav | Purpose |
 |-----|---------|
-| **Setup** | This computer, Production, and Staging. Save the servers here. |
-| **Sync** | Full site pull onto this computer, or push this computer to Staging. Preview, then Start. |
+| **Environments** | This computer, Production, and Staging: SSH keys, domains, ports. One form (knife-tip). Save the servers here. |
+| **Sync** | Full site pull onto this computer, or push this computer to Staging. Preview, then Start. Theme files for safer day-to-day deploys. |
 | **Backup** | Save or restore Local, Staging, or Production. |
 | **Update** | WordPress, plugins, and themes on this computer. |
 | **Advanced** | Extra controls. Everyday pull, push, backup, and updates stay on the four tabs above. |
+
+The tab id remains `setup` so existing `#setup` links still open Environments.
 
 ### Advanced
 
 | Group | Items |
 |-------|--------|
 | **Copying** | **Full site rules** (what a full site sync copies). **Theme files** (CSS/JS only; the database stays). |
-| **This computer** | Project files, PHP, services, terminal, update wp-dev. |
+| **This computer** | Project files, PHP, services, terminal, update wp-dev. Compose paths and terminal login live here — not on Environments. |
 | **Recovery** | Restore points, config file, docs. |
+
+### Environments (what to fill)
+
+1. **Generate SSH key** → **Copy public key** → paste into the host SSH keys panel.
+2. Production (and Staging): SSH host, user, site URL. Path optional — **Probe** fills it when it can.
+3. Local port / URL if you need something other than the default.
+4. Probe, then Save.
+
+Hosts ending in `.invalid` are placeholders. Pull and push stop before SSH.
 
 ### Sync (what to use when)
 
@@ -40,17 +51,18 @@ http://localhost:8888/admin/
 |------|---------|-----|
 | **Staging → Local** / **Production → Local** | Copy a server onto this computer (files and database) | `pull staging` / `pull production` |
 | **Local → Staging** | Copy this computer to Staging after Preview | `push staging` |
-| **Theme files** (Advanced) | Theme CSS/JS only. Does not replace the database. | `push theme` / `pull theme` |
-| Full-site **Local → Production** | Not offered | — |
-| A host ending in `.invalid` | Not a server. Save a real host on Setup. Pull and push stop before SSH. | — |
+| **Theme files** | Theme CSS/JS only. Does not replace the database. | `push theme` / `pull theme` |
+| Full-site **Local → Production** | Not offered in the UI | — |
+| A host ending in `.invalid` | Not a server. Save a real host on Environments. | — |
 
-Full site rules do not apply to Theme files.
+Full site rules do not apply to Theme files. Multi‑GB pulls: see [Large sites](./large-sites.md).
 
 ### Backup / restore
 
 - Staging/Production backups in the UI default to **database only** (those `.sql` files restore in the browser).
 - Backup types: **Database**, **Content** (`backup --files`), and **Complete** (`backup --complete`) for Dev, Staging, and Production. Complete is best before updates; restore keeps live `wp-config.php`.
 - **Backup → Snapshots** is the list for the same backup store.
+- Long jobs use the same runner timeouts as Sync (idle / absolute); see [Large sites](./large-sites.md).
 
 ## Security (localhost)
 
@@ -141,6 +153,7 @@ npm run admin:dev
 When exercising the browser UI locally:
 
 - The header shows the project folder. A closed session shows **Unlock admin**; an open session shows **Sign out**.
+- **Environments** is a single form: Generate / Copy public key, Probe, Save. Staging can be off.
 - Sync offers Staging → Local, Production → Local, and Local → Staging. Full-site Local → Production is not a button. Preview runs before Start.
 - A Staging host ending in `.invalid` shows “not set up yet” and does not ask you to pin `known_hosts`.
 - Theme files are the default on Sync. They do not replace the database. Full site is the other choice.

@@ -12,8 +12,9 @@ Audit date: 2026-06-23. Canonical home for each topic after the documentation ov
 | `docs/getting-started/ssh.md` | SSH keys | **New** (was README § SSH keypair) |
 | `docs/getting-started/update.md` | Update tool | **New** (was README § Updating) |
 | `docs/guides/syncing.md` | Pull/push | **New** (was README § Pull, push) |
+| `docs/guides/large-sites.md` | Multi‑GB transfers / timeouts | **Added** (knife-tip / reliability pass) |
 | `docs/guides/backups.md` | Backups | **New** (was README § Rollback) |
-| `docs/guides/environments.md` | local/staging/production | **New** (was README § Staging vs local) |
+| `docs/guides/environments.md` | local/staging/production + knife-tip UI | **Updated** |
 | `docs/guides/permissions.md` | Ownership | **New** (was README § Technical notes) |
 | `docs/guides/ports.md` | Ports | **New** (was README troubleshooting ports) |
 | `docs/guides/browser-admin.md` | Wizard | **New** (was README § Browser admin) |

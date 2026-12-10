@@ -56,7 +56,10 @@ In `/admin/`:
 
 Both use the terminal runner (`backup` / `restore`). See [Browser admin](./browser-admin.md).
 
+Large complete archives use the same long-job timeouts and size ceilings as Sync — see [Large sites](./large-sites.md).
+
 ## Related
 
 - [Syncing](./syncing.md)
+- [Large sites](./large-sites.md)
 - [Troubleshooting — sync failures](../troubleshooting/sync.md)

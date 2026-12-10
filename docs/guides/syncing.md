@@ -55,18 +55,26 @@ npm run wp-dev -- doctor staging --rsync
 npm run wp-dev -- pull staging --yes
 ```
 
-Use **`--yes`** for production (required in non-interactive / scripted runs). Large `uploads/` trees can take tens of minutes.
+Use **`--yes`** for production (required in non-interactive / scripted runs). Large `uploads/` trees can take tens of minutes to hours.
 
-**Slow links / shared hosting:** rsync uses SSH keepalives, keeps partial files (`--partial`), and **auto-retries** on connection drops (with backoff). Re-runs are incremental. If a pull still dies (process kill), run the same command again — WP-dev reclaims a sync lock when the previous PID is dead.
+**Slow links / shared hosting / multi‑GB:**
+
+- rsync uses SSH keepalives, keeps partial files (`--partial`), and **auto-retries** on connection drops (with backoff).
+- SQL dumps are validated by **streaming** (not a full in-memory read).
+- mysqldump uses `--single-transaction` / `--quick`.
+- The SSH control session is closed before long host rsync so an idle channel cannot crash the CLI mid-transfer.
+- Browser Sync/Backup jobs allow long idle gaps (default 30 minutes) and up to ~6 hours absolute — see [Large sites](./large-sites.md).
+
+Re-runs are incremental. If a pull still dies (process kill), run the same command again — WP-dev reclaims a sync lock when the previous PID is dead.
 
 Prefer `local.composeProjectName` (e.g. `myproject-wpdev`) if Docker volumes collide with another stack using the same `project` id.
 
 ## First pull checklist
 
-1. `npm run setup` and `wp-dev init` with real SSH host, user, path, and `production.url`.
-2. `npm run wp-dev -- doctor` (add `--rsync` for pull dry-run).
-3. `npm run wp-dev -- up`, open `local.url`.
-4. If pull fails with **Permission denied** under `wordpress/`, run `wp-dev up` again (auto-reconciles) or `wp-dev doctor --filesystem`.
+1. `npm start`, then **Environments**: Generate SSH key, upload the public key, Probe/Save real SSH host, user, and site URL (or `wp-dev init`).
+2. Pin the host key once with OpenSSH — [SSH setup](../getting-started/ssh.md).
+3. `npm run wp-dev -- doctor` (add `--rsync` for pull dry-run).
+4. Open `local.url`. If pull fails with **Permission denied** under `wordpress/`, run `wp-dev up` again (auto-reconciles) or `wp-dev doctor --filesystem`.
 5. `npm run wp-dev -- pull production --yes` (or `pull staging` with `--confirm-host=<staging.host>` when non-interactive).
 6. If warned about **table prefix**, set `WORDPRESS_TABLE_PREFIX` in `docker/.env`, then `down` and `up`.
 
@@ -108,5 +116,6 @@ See [Sync troubleshooting](../troubleshooting/sync.md) and [Backups](./backups.m
 ## Related
 
 - [Environments](./environments.md)
+- [Large sites](./large-sites.md)
 - [SSH setup](../getting-started/ssh.md)
 - [Shared hosting](./shared-hosting.md)

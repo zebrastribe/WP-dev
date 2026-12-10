@@ -34,6 +34,22 @@ npm run wp-dev -- doctor --local-http
 
 ---
 
+## Browser Sync/Backup dies on a large site
+
+**Symptoms:** Job stops with idle or absolute timeout in the runner output.
+
+**Fix:** Raise `WPDEV_JOB_IDLE_TIMEOUT_MS` / `WPDEV_JOB_ABSOLUTE_TIMEOUT_MS` in `docker/.env`, restart runners (`wp-dev down` / `up`), and re-run. See [Large sites](../guides/large-sites.md).
+
+---
+
+## Host ends in `.invalid`
+
+**Symptoms:** Pull/push says the host is not set up yet.
+
+**Fix:** Open **Environments**, replace the placeholder with a real SSH host, Probe, Save. Placeholders must not be pinned in `known_hosts`.
+
+---
+
 ## Table prefix mismatch
 
 **Symptoms:** Pull warns about prefix; tables not found.
@@ -50,4 +66,5 @@ npm run wp-dev -- up
 ## Related
 
 - [Syncing guide](../guides/syncing.md)
+- [Large sites](../guides/large-sites.md)
 - [Backups](../guides/backups.md)

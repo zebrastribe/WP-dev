@@ -2,9 +2,9 @@
 
 ## What is WP-dev?
 
-A command-line tool that runs WordPress locally in Docker and syncs files and database with staging and production servers over SSH.
+A local WordPress stack (Docker) plus SSH sync for your own Staging and Production servers. Use the browser **Environments** tab or the CLI (`wp-dev`).
 
-WP-dev does **not** host your staging or production sites.
+WP-dev does **not** host your staging or production sites. Shared org backups and hosted jobs live in the optional [WP-dev Cloud](https://github.com/zebrastribe/WP-dev-cloud) repo.
 
 ## Do I need Docker?
 
@@ -38,7 +38,7 @@ Your site in `wordpress/` is not replaced. See [Update guide](../getting-started
 
 ## How do I connect SSH?
 
-Create a key, upload the `.pub` file to your host, add host/user/path to config. See [SSH setup](../getting-started/ssh.md).
+In **Environments**, Generate SSH key, copy the public key to your host, Probe, and Save — or use `ssh-keygen` and `wp-dev init`. See [SSH setup](../getting-started/ssh.md).
 
 ## How do I sync my live site?
 
@@ -78,17 +78,21 @@ See [Backups](../guides/backups.md).
 2. Delete the clone folder (or keep it and remove `wordpress/` if you only want to reset the site).
 3. Optional: remove `~/.wp-dev/backups/<project>/`.
 
-## What is the browser wizard?
+## What is the browser admin?
 
-`http://localhost:8888/admin/` — setup UI built into WordPress. See [Browser admin](../guides/browser-admin.md).
+`http://localhost:8888/admin/` — Environments, Sync, Backup, Update. See [Browser admin](../guides/browser-admin.md).
 
 ## Port 8888 is busy — what now?
 
-Change `WP_PORT` in `docker/.env` and `local.url` in config, or run `wp-dev up --relocate-ports`.
+Change `WP_PORT` in `docker/.env` and `local.url` in config (Environments Save keeps them aligned), or run `wp-dev up --relocate-ports`.
 
 ## Who creates my SSH keys?
 
-You do. WP-dev never creates keys for you.
+You can **Generate SSH key** on Environments (or Cloud Environments). Or create one yourself with `ssh-keygen`. WP-dev never uploads the private key to a host.
+
+## Can it handle multi‑GB sites?
+
+Yes — streaming SQL checks, long runner timeouts, rsync partial/retry, and tuned dumps/imports. See [Large sites](../guides/large-sites.md).
 
 ## Where is the full command list?
 

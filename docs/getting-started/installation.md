@@ -47,7 +47,9 @@ cd WP-dev
 npm start
 ```
 
-The first time, this checks Docker, installs, builds, and starts WordPress. Later, the same command just starts it. When it says Ready, open the address it prints. You can close the window. WordPress keeps running.
+The first time, this checks Docker, installs, builds, and starts WordPress. Later, the same command just starts it. When it says Ready, open the address it prints (admin is usually `/admin/`). You can close the window. WordPress keeps running.
+
+Next in the browser: **Environments** — generate an SSH key, add servers when you have them. Details: [Your first project](./first-project.md).
 
 ## Verify installation
 
@@ -60,4 +62,5 @@ npm run wp-dev -- --help
 
 - [Your first project](./first-project.md)
 - [SSH setup](./ssh.md) (before your first pull)
+- [Environments](../guides/environments.md)
 - [Update WP-dev](./update.md)

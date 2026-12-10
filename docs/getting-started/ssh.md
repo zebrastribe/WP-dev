@@ -11,6 +11,10 @@ WP-dev uses **SSH** and **rsync** to copy files and run **WP-CLI** on your serve
 
 ## Step 1 — Create a key (one time per computer)
 
+**Browser (preferred):** `/admin/` → **Environments** → **Generate SSH key** → **Copy public key**.
+
+**Terminal:**
+
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519
 ```
@@ -64,7 +68,7 @@ If connection succeeds (even briefly), the host is pinned. You can exit immediat
 
 ## Step 4 — Add to WP-dev config
 
-**Browser:** `/admin/` wizard → SSH steps.
+**Browser:** `/admin/` → **Environments** — host, user, site URL; leave **path** empty to let **Probe** fill it; then Save.
 
 **Terminal:**
 
@@ -78,10 +82,10 @@ Important fields:
 |-------|---------|
 | `host` | SSH hostname from your hoster (often **not** your public domain on shared hosting) |
 | `user` | SSH username |
-| `path` | Folder containing `wp-config.php` on the server |
+| `path` | Folder containing `wp-config.php` on the server (Probe can discover this) |
 | `url` | Site URL in the remote database (`siteurl` / `home`) |
 | `port` | SSH port if not 22 |
-| `identityFile` | Path to private key if not `~/.ssh/id_ed25519` |
+| `identityFile` | Path to private key if not the generated / default `~/.ssh/…` key |
 
 Use `~/.ssh/your-key` for identityFile (works on the host and in the browser terminal); avoid absolute paths like `/home/you/.ssh/...`.
 

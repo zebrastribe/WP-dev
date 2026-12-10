@@ -97,11 +97,23 @@ These variables protect the browser admin API from spoofed requests. **Auto-conf
 
 | Variable | Description |
 |----------|-------------|
-| `WPDEV_ADMIN_SAVE_TOKEN` | **Required** for wizard Save |
+| `WPDEV_ADMIN_SAVE_TOKEN` | **Required** for Environments Save / unlock |
 | `WPDEV_TERMINAL_AUTH` | Terminal login `user:password` |
 | `WPDEV_TERMINAL_RUNNER_TOKEN` | Runner API secret |
 | `WPDEV_TERMINAL_RUNNER_ORIGIN` | Allowed origin (e.g. `http://localhost:8888`) |
 | `WPDEV_TERMINAL_WORKDIR` | Default cwd in terminal (`/workspace`) |
+
+## Long jobs and large imports
+
+Used by `docker/host-runner.mjs` and `docker/terminal-runner.mjs` (browser Sync / Backup / restore). Defaults suit multi‑GB sites; override in `docker/.env` if needed.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `WPDEV_JOB_IDLE_TIMEOUT_MS` | `1800000` (30 min) | Kill a job that produces no output for this long |
+| `WPDEV_JOB_ABSOLUTE_TIMEOUT_MS` | `21600000` (6 h) | Hard ceiling for one job |
+| `WPDEV_MAX_IMPORT_BYTES` | `64 GiB` | Max declared size for runner imports |
+
+See [Large sites](../guides/large-sites.md).
 
 ## Optional
 
@@ -114,4 +126,5 @@ These variables protect the browser admin API from spoofed requests. **Auto-conf
 
 - [Ports guide](../guides/ports.md)
 - [Browser admin](../guides/browser-admin.md)
+- [Large sites](../guides/large-sites.md)
 - [Configuration](./configuration.md)
