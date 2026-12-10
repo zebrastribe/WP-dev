@@ -19,10 +19,9 @@ docs/admin/dist/
 local-commands.md
 content-recovery-workspace/storage/**/*.sqlite
 
-# Client sites stay outside this repo.
-/timework/
-/stri.be/
-content-recovery-workspace/storage/timework/
+# Accidental local site drop-ins (use a generic folder name; never client domains).
+/local-sites/
+content-recovery-workspace/storage/local-sites/
 infra/.lab-keys/
 
 docs/reports/
