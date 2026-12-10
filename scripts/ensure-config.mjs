@@ -8,6 +8,6 @@ const example = join(root, "wp-dev.config.example.json");
 if (!existsSync(target) && existsSync(example)) {
   copyFileSync(example, target);
   console.warn(
-    "wp-dev: created wp-dev.config.json from wp-dev.config.example.json (edit hosts/paths; staging uses .invalid placeholders until you add a real staging server — see README).",
+    "wp-dev: created wp-dev.config.json. In the admin Environments tab, add SSH access and site URLs — then Backup and Sync work.",
   );
 }

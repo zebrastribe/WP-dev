@@ -30,7 +30,7 @@ Retry the plugin update in wp-admin. If a partial unpack remains, remove `wordpr
 - `doctor` checks write access to both `upgrade` and `upgrade-temp-backup`
 - README troubleshooting row for the Danish/English error message
 
-## Verification (timework local)
+## Verification (south local)
 
 ```bash
 npm run wp-dev -- fix-runtime-permissions

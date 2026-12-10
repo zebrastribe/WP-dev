@@ -341,7 +341,7 @@ describe("repository source", () => {
       "ghp_private_token",
     ).headers.Authorization).toBe("Bearer ghp_private_token");
     const script = buildRepoInstallScript({
-      wpPath: "/var/www/stri.be/public_html",
+      wpPath: "/var/www/north.example/public_html",
       zipPath: "/tmp/wpdev-repo-abc.zip",
       target: "plugin",
       slug: "acme",

@@ -15,7 +15,7 @@ describe("isPlaceholderRemoteHost", () => {
 
   it("does not flag normal hosts", () => {
     expect(isPlaceholderRemoteHost("linux159.unoeuro.com")).toBe(false);
-    expect(isPlaceholderRemoteHost("stri.be")).toBe(false);
+    expect(isPlaceholderRemoteHost("north.example")).toBe(false);
     expect(isPlaceholderRemoteHost("localhost")).toBe(false);
   });
 
@@ -81,9 +81,9 @@ describe("isStagingRemotePlaceholder", () => {
 
   it("returns false for real staging", () => {
     const c = minimalConfig({
-      host: "staging.stri.be",
-      path: "/var/www/stri.be",
-      url: "https://staging.stri.be",
+      host: "staging.north.example",
+      path: "/var/www/north.example",
+      url: "https://staging.north.example",
     });
     expect(isStagingRemotePlaceholder(c)).toBe(false);
   });

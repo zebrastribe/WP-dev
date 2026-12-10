@@ -8,14 +8,20 @@ import {
   type PrimaryTab,
 } from "@wpdev/web";
 import { AdminAuthBar } from "./AdminAuthBar";
-import { apiPhpUrl, loadProjectFolder } from "./api";
+import { apiPhpUrl, loadProjectFolder, loadWpDevConfig } from "./api";
 import { buildAdminApiHeaders } from "./adminAuthState";
 import { LocalSiteUpdate } from "./LocalSiteUpdate";
 import { logAdmin } from "./adminLog";
 
+function readyHost(host: unknown): boolean {
+  const value = typeof host === "string" ? host.trim().toLowerCase() : "";
+  return value !== "" && !value.endsWith(".invalid");
+}
+
 /** Thin Vite shell: auth and LocalAdapter host wiring via `@wpdev/web-host`. */
 export default function App() {
-  const [tab, setTab] = useState<PrimaryTab>("sync");
+  const [tab, setTab] = useState<PrimaryTab>("setup");
+  const [tabReady, setTabReady] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [dockerUp, setDockerUp] = useState<boolean | null>(null);
   const [projectFolder, setProjectFolder] = useState("");
@@ -25,13 +31,33 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    logAdmin("info", "App: loaded (plan IA)", window.location.href);
+    logAdmin("info", "App: loaded (knife-tip IA)", window.location.href);
   }, []);
 
   useEffect(() => {
     void loadProjectFolder().then((folder) => {
       if (folder) setProjectFolder(folder);
     });
+  }, []);
+
+  useEffect(() => {
+    let stop = false;
+    void loadWpDevConfig().then((cfg) => {
+      if (stop) return;
+      const staging = (cfg?.staging ?? {}) as { host?: string };
+      const production = (cfg?.production ?? {}) as { host?: string };
+      const configured = readyHost(staging.host) || readyHost(production.host);
+      setTab(configured ? "sync" : "setup");
+      setTabReady(true);
+    }).catch(() => {
+      if (!stop) {
+        setTab("setup");
+        setTabReady(true);
+      }
+    });
+    return () => {
+      stop = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -125,10 +151,16 @@ export default function App() {
       <main className="flex flex-1 justify-center p-4 sm:p-6">
         <div className="w-full max-w-5xl">
           <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-            {tab === "backup" && <BackupPage />}
-            {tab === "setup" && <SetupStagingPage />}
-            {tab === "sync" && <SyncPage />}
-            {tab === "update" && <LocalSiteUpdate />}
+            {!tabReady ? (
+              <p className="text-sm text-slate-500">Loading…</p>
+            ) : (
+              <>
+                {tab === "backup" && <BackupPage />}
+                {tab === "setup" && <SetupStagingPage />}
+                {tab === "sync" && <SyncPage />}
+                {tab === "update" && <LocalSiteUpdate />}
+              </>
+            )}
             {toolsOpen ? (
               <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/30" onClick={() => setToolsOpen(false)}>
                 <div

@@ -8,8 +8,8 @@ import { parseSearchReplaceReplacementCount } from "../src/services/wpcli.js";
 describe("compose-published-ports", () => {
   it("parses Publishers array from compose ps json", () => {
     const json = [
-      '{"Name":"timework-wordpress-1","Publishers":[{"Protocol":"tcp","PublishedPort":8894,"TargetPort":80,"URL":"0.0.0.0"}]}',
-      '{"Name":"timework-db-1","Publishers":[]}',
+      '{"Name":"south-wordpress-1","Publishers":[{"Protocol":"tcp","PublishedPort":8894,"TargetPort":80,"URL":"0.0.0.0"}]}',
+      '{"Name":"south-db-1","Publishers":[]}',
     ].join("\n");
     expect(parseHostPortsFromComposePsJson(json)).toEqual(new Set([8894]));
   });

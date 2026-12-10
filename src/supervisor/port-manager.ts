@@ -6,6 +6,7 @@ import {
 } from "../utils/compose-published-ports.js";
 import {
   buildRunnerOrigin,
+  maybeUpdateLocalUrlPort,
   parseDockerEnvPorts,
   persistEnvContent,
   readEnvValue,
@@ -51,13 +52,17 @@ export type PortValidationResult =
 export async function validateReservedPorts(
   loaded: LoadedConfig,
   envPath: string,
-  options: { strict: boolean; relocate: boolean },
+  options: { strict: boolean; relocate: boolean; sslEnabled?: boolean },
 ): Promise<PortValidationResult> {
   const envContent = existsSync(envPath) ? readFileSync(envPath, "utf8") : "";
   const ports = parseDockerEnvPorts(envContent);
+  const sslEnabled =
+    options.sslEnabled ??
+    /^(1|true|yes)$/i.test(readEnvValue(envContent, "WPDEV_LOCAL_HTTPS") || "");
   const projectPorts = await getComposePublishedHostPorts(loaded);
   const conflicts: PortConflictInfo[] = [];
   const used = new Set<number>();
+  const keysToCheck = PORT_KEYS.filter((key) => sslEnabled || key !== "WP_HTTPS_PORT");
 
   const checkPort = async (key: DockerEnvPortKey, port: number): Promise<number> => {
     if (used.has(port)) {
@@ -100,7 +105,7 @@ export async function validateReservedPorts(
     return port;
   };
 
-  for (const key of PORT_KEYS) {
+  for (const key of keysToCheck) {
     await checkPort(key, ports[key]);
   }
 
@@ -109,7 +114,10 @@ export async function validateReservedPorts(
   }
 
   if (!options.strict || options.relocate) {
-    const next = await relocatePorts(loaded, envPath, ports, projectPorts, used, conflicts);
+    const next = await relocatePorts(loaded, envPath, ports, projectPorts, used, conflicts, {
+      sslEnabled,
+      keys: keysToCheck,
+    });
     emitLifecycleEvent(loaded.configDir, loaded.config.project, "port.reserve", {
       relocated: true,
       ports: next,
@@ -134,6 +142,7 @@ async function relocatePorts(
   projectPorts: Set<number>,
   used: Set<number>,
   conflicts: PortConflictInfo[],
+  opts: { sslEnabled: boolean; keys: DockerEnvPortKey[] },
 ): Promise<DockerEnvPorts> {
   const next = { ...current };
   const conflictedKeys = new Set(conflicts.map((c) => c.key));
@@ -155,7 +164,7 @@ async function relocatePorts(
   };
 
   // Only reassign conflicted keys — free ports must stay put.
-  for (const key of PORT_KEYS) {
+  for (const key of opts.keys) {
     if (!conflictedKeys.has(key)) continue;
     const allocated = await allocate(key, next[key] + 1);
     setPortInEnvFile(envPath, key, allocated, {
@@ -165,13 +174,16 @@ async function relocatePorts(
     next[key] = allocated;
   }
 
-  // P2-6: Update WPDEV_TERMINAL_RUNNER_ORIGIN when WP_PORT or WP_HTTPS_PORT changed.
-  // The origin must match the active local URL port for admin save to work.
+  // Keep local.url + runner origin in sync with the published WP port.
   if (conflictedKeys.has("WP_PORT") || conflictedKeys.has("WP_HTTPS_PORT")) {
     let envContent = existsSync(envPath) ? readFileSync(envPath, "utf8") : "";
-    const sslEnabled = /^(1|true|yes)$/i.test(readEnvValue(envContent, "WPDEV_LOCAL_HTTPS") || "");
-    const activePort = sslEnabled ? next.WP_HTTPS_PORT : next.WP_PORT;
-    const protocol = sslEnabled ? "https" : "http";
+    const activePort = opts.sslEnabled ? next.WP_HTTPS_PORT : next.WP_PORT;
+    const protocol = opts.sslEnabled ? "https" : "http";
+    if (conflictedKeys.has("WP_PORT") || !opts.sslEnabled) {
+      maybeUpdateLocalUrlPort(loaded, next.WP_PORT);
+    } else if (opts.sslEnabled && conflictedKeys.has("WP_HTTPS_PORT")) {
+      maybeUpdateLocalUrlPort(loaded, next.WP_HTTPS_PORT);
+    }
     const newOrigin = buildRunnerOrigin(loaded.config.local.url, activePort, protocol);
     envContent = setEnvValueInContent(envContent, "WPDEV_TERMINAL_RUNNER_ORIGIN", newOrigin);
     persistEnvContent(envPath, envContent, loaded);

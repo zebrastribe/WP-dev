@@ -24,7 +24,7 @@ const KIND_LABEL: Record<BackupKind, string> = {
  * Primary Backup: env + kind (Database | Content | Complete); restore on this page.
  */
 export function BackupPage() {
-  const { canRun } = useRunnerSecrets("Unlock admin to back up your sites.");
+  const { canRun } = useRunnerSecrets("Waiting for admin session and runners…");
   const { job, run, cancel, outputRef, reset } = useRunnerJob("terminal", canRun);
   const [env, setEnv] = useState<RunnerEnv>("local");
   const [kind, setKind] = useState<BackupKind>("complete");
@@ -90,7 +90,7 @@ export function BackupPage() {
         </p>
       </div>
 
-      <LockedGate message="Unlock admin to back up your sites.">
+      <LockedGate message="Waiting for admin session and runners…">
         <EnvPills value={env} onChange={setEnv} />
         {env === "staging" && stagingTargetLine(stagingHost) ? (
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{stagingTargetLine(stagingHost)}</p>

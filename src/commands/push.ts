@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { LoadedConfig } from "../config/load.js";
@@ -27,7 +27,7 @@ import {
   timestampedDbName,
 } from "../services/backup.js";
 import { confirmRemoteTarget } from "../utils/confirm.js";
-import { assertValidSqlDump } from "../utils/sql-dump-validate.js";
+import { assertValidSqlDumpFile } from "../utils/sql-dump-validate.js";
 import { assertRemoteConfigured } from "../utils/remote-placeholder.js";
 import { assertRemotePathSafe } from "../services/remote-path-safety.js";
 import {
@@ -163,12 +163,9 @@ export async function cmdPush(
   const syncLock = acquireSyncLock(config.project, `push:${env}`);
   try {
   await assertLocalWpInstalled(configDir, config);
-  if (env === "staging") {
-    if (!remote.db) {
-      throw new Error(
-        "staging.db is required for push staging. Configure dedicated staging DB credentials (host/name/user/password) in wp-dev.config.json.",
-      );
-    }
+  // staging.db is only required when bootstrapping a fresh remote (see below).
+  // Already-installed staging can push with SSH alone.
+  if (env === "staging" && remote.db) {
     const prodDb = config.production.db;
     if (
       prodDb &&
@@ -201,7 +198,7 @@ export async function cmdPush(
       configDir,
       project: config.project,
       env,
-      wpPath: remote.path,
+      wpPath: remoteWp.path ?? remote.path,
       op: "push",
       write: true,
       ssh,
@@ -256,7 +253,7 @@ export async function cmdPush(
         await wpRemoteDbExport(ssh, wpPath, remotePreDump);
         await ssh.getFile(remotePreDump, prePushBackup);
         chownBackupArtifact(prePushBackup, configDir);
-        assertValidSqlDump(readFileSync(prePushBackup, "utf8"), "Pre-push backup");
+        assertValidSqlDumpFile(prePushBackup, "Pre-push backup");
       } finally {
         try {
           await ssh.exec(remoteRmFile(remotePreDump));
@@ -368,7 +365,15 @@ export async function cmdPush(
     pushOk = true;
   } finally {
     ssh.dispose();
-    if (guard) await guard.complete(pushOk ? "wrote" : "drop");
+    if (guard) {
+      try {
+        await guard.complete(pushOk ? "wrote" : "drop");
+      } catch (guardErr) {
+        logInfo(
+          `push ${env}: server-guard cleanup failed: ${guardErr instanceof Error ? guardErr.message : String(guardErr)}`,
+        );
+      }
+    }
   }
 
   if (prePushBackup) {

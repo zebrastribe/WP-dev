@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { LoadedConfig } from "../config/load.js";
@@ -29,9 +29,9 @@ import {
   assertRemoteFreeSpace,
 } from "../utils/disk-space.js";
 import { logInfo } from "../utils/logger.js";
-import { assertValidSqlDump } from "../utils/sql-dump-validate.js";
+import { assertValidSqlDumpFile } from "../utils/sql-dump-validate.js";
 import { remoteRmFile } from "../utils/shell-quote.js";
-import { detectTablePrefixFromSqlDump } from "../utils/sql-dump-prefix.js";
+import { readSqlDumpHints } from "../utils/sql-dump-prefix.js";
 import { runLocalWordpressFileMutation } from "../fs/index.js";
 import { registerTempDir, unregisterTempDir } from "../fs/temp-registry.js";
 import { getSimplyApiKey } from "../services/simply.js";
@@ -118,7 +118,7 @@ export async function cmdPull(
       logInfo(`pull ${env}: local pre-pull db backup -> ${prePullBackup}`);
       await wpLocalDbExportToFile(configDir, config, prePullBackup);
       chownBackupArtifact(prePullBackup, configDir);
-      assertValidSqlDump(readFileSync(prePullBackup, "utf8"), "Pre-pull backup");
+      assertValidSqlDumpFile(prePullBackup, "Pre-pull backup");
     } else {
       logInfo(
         `pull ${env}: skip local pre-pull backup (local WordPress not installed yet — first pull)`,
@@ -182,9 +182,8 @@ export async function cmdPull(
           remotePath: wpPath,
         });
 
-        const sql = readFileSync(localDump, "utf8");
-        assertValidSqlDump(sql, "Downloaded SQL dump");
-        const tablePrefix = detectTablePrefixFromSqlDump(sql);
+        assertValidSqlDumpFile(localDump, "Downloaded SQL dump");
+        const { prefix: tablePrefix } = await readSqlDumpHints(localDump);
 
         logInfo(`pull ${env}: local wp db import`);
         await wpLocalDbImportFromFile(configDir, config, localDump);
@@ -231,7 +230,15 @@ export async function cmdPull(
     });
     pullOk = true;
   } finally {
-    if (guard) await guard.complete(pullOk ? "copied" : "drop");
+    if (guard) {
+      try {
+        await guard.complete(pullOk ? "copied" : "drop");
+      } catch (guardErr) {
+        logInfo(
+          `pull ${env}: server-guard cleanup failed: ${guardErr instanceof Error ? guardErr.message : String(guardErr)}`,
+        );
+      }
+    }
     unregisterTempDir(loaded.configDir, tempId);
     rmSync(tmpDir, { recursive: true, force: true });
   }

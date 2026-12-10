@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execa } from "execa";
@@ -24,8 +24,8 @@ import {
   wpRemoteDbImport,
   wpRemoteGetTablePrefix,
 } from "../services/wpcli.js";
-import { detectTablePrefixFromSqlDump } from "../utils/sql-dump-prefix.js";
-import { assertValidSqlDump } from "../utils/sql-dump-validate.js";
+import { readSqlDumpHints } from "../utils/sql-dump-prefix.js";
+import { assertValidSqlDumpFile } from "../utils/sql-dump-validate.js";
 import { confirmRemoteTarget } from "../utils/confirm.js";
 import { assertRemoteConfigured } from "../utils/remote-placeholder.js";
 import { acquireSyncLock, releaseSyncLock } from "@wpdev/sync-engine";
@@ -118,9 +118,8 @@ async function restoreLocalArchive(
     await extractArchiveLocal(archivePath, tmp);
     const kind = detectArchiveKind(tmp);
     const dbSql = join(tmp, "db.sql");
-    const sql = readFileSync(dbSql, "utf8");
-    assertValidSqlDump(sql, "Restore archive db.sql");
-    const dumpPrefix = detectTablePrefixFromSqlDump(sql);
+    assertValidSqlDumpFile(dbSql, "Restore archive db.sql");
+    const { prefix: dumpPrefix } = await readSqlDumpHints(dbSql);
     const localPrefix = await wpLocalGetTablePrefix(configDir, config);
     assertTablePrefixesCompatible(dumpPrefix, localPrefix, "restore local");
 
@@ -216,6 +215,7 @@ async function restoreRemoteArchive(
   let restoreOk = false;
 
   try {
+    await assertSafeArchive(archivePath);
     await assertRemotePathSafe(ssh, remote.path, env);
     const wpPath = await assertRemoteWpInstalled(ssh, remote.path);
     guard = await holdServer({
@@ -273,9 +273,8 @@ async function restoreRemoteArchive(
     const localDbProbe = join(localDbDir, "db.sql");
     try {
       await ssh.getFile(remoteDbSql, localDbProbe);
-      const sql = readFileSync(localDbProbe, "utf8");
-      assertValidSqlDump(sql, "Remote restore archive db.sql");
-      const dumpPrefix = detectTablePrefixFromSqlDump(sql);
+      assertValidSqlDumpFile(localDbProbe, "Remote restore archive db.sql");
+      const { prefix: dumpPrefix } = await readSqlDumpHints(localDbProbe);
       const remotePrefix = await wpRemoteGetTablePrefix(ssh, wpPath);
       assertTablePrefixesCompatible(dumpPrefix, remotePrefix, `restore ${env}`);
     } finally {
@@ -387,9 +386,8 @@ export async function cmdRestore(
         return;
       }
       logInfo(`restore local: pre-restore db backup -> ${preRestore}`);
-      const sql = readFileSync(resolvedFile, "utf8");
-      assertValidSqlDump(sql, "Restore SQL dump");
-      const dumpPrefix = detectTablePrefixFromSqlDump(sql);
+      assertValidSqlDumpFile(resolvedFile, "Restore SQL dump");
+      const { prefix: dumpPrefix } = await readSqlDumpHints(resolvedFile);
       const localPrefix = await wpLocalGetTablePrefix(configDir, config);
       assertTablePrefixesCompatible(dumpPrefix, localPrefix, "restore local");
       await wpLocalDbExportToFile(configDir, config, preRestore);
@@ -458,11 +456,10 @@ export async function cmdRestore(
       await wpRemoteDbExport(ssh, wpPath, remotePreDump);
       await ssh.getFile(remotePreDump, preRestore);
       chownBackupArtifact(preRestore, configDir);
-      assertValidSqlDump(readFileSync(preRestore, "utf8"), "Pre-restore backup");
+      assertValidSqlDumpFile(preRestore, "Pre-restore backup");
 
-      const sqlText = readFileSync(resolvedFile, "utf8");
-      assertValidSqlDump(sqlText, "Restore SQL dump");
-      const dumpPrefix = detectTablePrefixFromSqlDump(sqlText);
+      assertValidSqlDumpFile(resolvedFile, "Restore SQL dump");
+      const { prefix: dumpPrefix } = await readSqlDumpHints(resolvedFile);
       const remotePrefix = await wpRemoteGetTablePrefix(ssh, wpPath);
       assertTablePrefixesCompatible(dumpPrefix, remotePrefix, `restore ${env}`);
 

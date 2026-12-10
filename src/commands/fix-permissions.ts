@@ -211,6 +211,17 @@ export async function cmdFixRuntimeWritePermissions(
       "fix-runtime-permissions needs a real host uid (set WPDEV_HOST_UID or run from the host).",
     );
   }
+  // Fast path: skip full-tree chown/chmod when wp-content is already writable as expected.
+  const skipFull =
+    process.env.WPDEV_FORCE_PERMISSIONS !== "1" &&
+    (await wordpressRuntimeOwnershipLooksOk(loaded, uid));
+  if (skipFull) {
+    logInfo("fix-runtime-write-permissions: skipped full tree (wp-content ownership ok)");
+    if (!options.quiet) {
+      console.error("WordPress permissions already look correct; skipped full tree walk.");
+    }
+    return;
+  }
   logInfo(
     "fix-runtime-write-permissions: LOCAL only — host:www-data on tree, then www-data on runtime paths",
   );
@@ -226,6 +237,39 @@ export async function cmdFixRuntimeWritePermissions(
         `entire tree host:www-data; runtime (${runtimeWritePathsLabel()}) www-data. ` +
         "Core/theme/plugin updates should work without FTP.",
     );
+  }
+}
+
+/**
+ * True when wp-content is already host-owned and group-writable (skip full-tree walk).
+ */
+async function wordpressRuntimeOwnershipLooksOk(
+  loaded: LoadedConfig,
+  hostUid: number,
+): Promise<boolean> {
+  const probe = [
+    "test -d /var/www/html/wp-content || exit 1",
+    `owner=$(stat -c %u /var/www/html/wp-content 2>/dev/null || stat -f %u /var/www/html/wp-content)`,
+    `test "$owner" = "${hostUid}" || exit 1`,
+    "test -w /var/www/html/wp-content || exit 1",
+    "mkdir -p /var/www/html/wp-content/uploads",
+    "touch /var/www/html/wp-content/uploads/.wp-dev-perm-probe && rm -f /var/www/html/wp-content/uploads/.wp-dev-perm-probe",
+  ].join(" && ");
+  try {
+    await compose(
+      loaded.configDir,
+      loaded.config,
+      ["exec", "-T", "-u", "0", "wordpress", "sh", "-lc", probe],
+      { stdio: "pipe" },
+    );
+    return true;
+  } catch {
+    try {
+      await composeLocalWordpressShell(loaded, probe);
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 

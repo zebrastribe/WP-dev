@@ -12,10 +12,17 @@ wordpress/*
 logs/*
 !logs/.gitkeep
 .wp-dev/
+.wpdev/
 .DS_Store
 docs/admin/node_modules/
 docs/admin/dist/
 local-commands.md
 content-recovery-workspace/storage/**/*.sqlite
+
+# Client sites stay outside this repo.
+/timework/
+/stri.be/
+content-recovery-workspace/storage/timework/
 infra/.lab-keys/
 
+docs/reports/

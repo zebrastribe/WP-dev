@@ -260,6 +260,8 @@ export async function wpRemoteDbExport(
     "db",
     "export",
     remoteSqlPath,
+    "--single-transaction",
+    "--quick",
   ]);
   if (r.code !== 0) {
     throw new Error(`Remote wp db export failed: ${r.stderr || r.stdout}`);
@@ -581,9 +583,14 @@ export async function wpLocalDbExportToFile(
   const fileName = `.wp-dev-export-${Date.now()}.sql`;
   const containerPath = `${CONTAINER_WP_PATH}/${fileName}`;
   // Export as root so temporary dump file can always be created on bind-mounted wp root.
-  const r = await wpLocalRaw(configDir, config, ["db", "export", containerPath], {
-    runUserRoot: true,
-  });
+  const r = await wpLocalRaw(
+    configDir,
+    config,
+    ["db", "export", containerPath, "--single-transaction", "--quick"],
+    {
+      runUserRoot: true,
+    },
+  );
   if (r.exitCode !== 0) {
     throw new Error(`Local wp db export failed: ${r.stderr || r.stdout}`);
   }

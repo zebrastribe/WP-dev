@@ -37,7 +37,7 @@ export async function cmdSimplySetupStagingDns(
   const apex = apexArg?.trim() ? parseMainDomain(apexArg) : inferApexFromConfig(loaded.config, "");
   if (!apex) {
     throw new Error(
-      "Could not determine apex domain: pass it as an argument (e.g. stri.be) or set production.url in wp-dev.config.json.",
+      "Could not determine apex domain: pass it as an argument (e.g. north.example) or set production.url in wp-dev.config.json.",
     );
   }
 

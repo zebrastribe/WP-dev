@@ -1,5 +1,5 @@
 /**
- * Guess SSH host, path, and site URL from a primary domain (e.g. stri.be → slug stri-be, path /var/www/stri-be).
+ * Guess SSH host, path, and site URL from a primary domain (e.g. north.example → slug north-example, path /var/www/north-example).
  * VPS-oriented; shared hosting (Simply, UnoEuro, …) usually needs manual host/path — see README.
  */
 
@@ -14,7 +14,7 @@ export function parseMainDomain(raw: string): string {
   return host.replace(/^www\./, "");
 }
 
-/** Filesystem-friendly segment: stri.be → stri-be */
+/** Filesystem-friendly segment: north.example → north-example */
 export function domainPathSlug(raw: string): string {
   return parseMainDomain(raw).replace(/\./g, "-");
 }

@@ -8,7 +8,7 @@ You need [Docker](https://www.docker.com/products/docker-desktop/) and [Node.js 
 npm start
 ```
 
-You can close the window when it says Ready. Open the address it prints, click Unlock if you see it, then follow Setup.
+You can close the window when it says Ready. Open the address it prints. In Environments, add SSH access and site URLs — then Backup and Sync work.
 
 Day to day, copy Theme files. A full copy also replaces the database. There is no whole-site copy from this computer to Production.
 

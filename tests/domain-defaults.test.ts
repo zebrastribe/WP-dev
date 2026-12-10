@@ -8,17 +8,17 @@ import {
 
 describe("parseMainDomain", () => {
   it("normalizes URL and strips www", () => {
-    expect(parseMainDomain("https://www.stri.be/path")).toBe("stri.be");
+    expect(parseMainDomain("https://www.north.example/path")).toBe("north.example");
   });
 
   it("accepts plain domain", () => {
-    expect(parseMainDomain("stri.be")).toBe("stri.be");
+    expect(parseMainDomain("north.example")).toBe("north.example");
   });
 });
 
 describe("domainPathSlug", () => {
   it("maps dots to hyphens", () => {
-    expect(domainPathSlug("stri.be")).toBe("stri-be");
+    expect(domainPathSlug("north.example")).toBe("north-example");
   });
 
   it("handles multi-label", () => {
@@ -28,11 +28,11 @@ describe("domainPathSlug", () => {
 
 describe("suggestStaging / suggestProduction", () => {
   it("uses slug in path", () => {
-    const st = suggestStaging("stri.be");
-    expect(st.path).toBe("/var/www/stri-be");
-    expect(st.host).toBe("staging.stri.be");
-    const pr = suggestProduction("stri.be");
-    expect(pr.path).toBe("/var/www/stri-be");
-    expect(pr.host).toBe("stri.be");
+    const st = suggestStaging("north.example");
+    expect(st.path).toBe("/var/www/north-example");
+    expect(st.host).toBe("staging.north.example");
+    const pr = suggestProduction("north.example");
+    expect(pr.path).toBe("/var/www/north-example");
+    expect(pr.host).toBe("north.example");
   });
 });

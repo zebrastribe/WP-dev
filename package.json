@@ -8,7 +8,9 @@
   },
   "scripts": {
     "check": "node scripts/check-prereqs.mjs",
-    "setup": "node scripts/check-prereqs.mjs && npm install && npm run build && npm ci --prefix docs/admin && npm run build --prefix docs/admin && npm run build:wp --prefix docs/admin && npm ci --prefix content-recovery-workspace/app",
+    "setup": "node scripts/check-prereqs.mjs --local && npm install && npm run build && npm ci --prefix docs/admin && npm run build:wp --prefix docs/admin",
+    "setup:import": "npm ci --prefix content-recovery-workspace/app",
+    "setup:full": "node scripts/check-prereqs.mjs && npm run setup && npm run setup:import",
     "start": "node scripts/start.mjs",
     "quickstart": "npm start",
     "generate:config-artifacts": "tsx scripts/generate-config-artifacts.ts",

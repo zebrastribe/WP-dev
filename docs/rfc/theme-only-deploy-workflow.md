@@ -14,13 +14,13 @@ Today `wp-dev push production` always:
 3. Exports **local** DB and imports it on production  
 4. Runs URL search-replace toward `production.url`
 
-That is correct for **cloning a site** or **full environment sync**, but wrong for day-to-day **theme development** on timework.dk:
+That is correct for **cloning a site** or **full environment sync**, but wrong for day-to-day **theme development** on south.example:
 
 - Local DB has demo content, localhost URLs, and experimental pages — must **not** overwrite production content.
 - Theme source lives in `wp-content/themes/agency-starter/` with **Node build tooling** (`package.json`, `tailwind/`, `javascript/`, `node_modules/`, Playwright). Production only needs the compiled **`theme/`** subtree.
 - Developers need **two lanes**:
   - **Open / pre-build** on localhost (watch mode, full source tree)
-  - **Production-ready artifact** on timework.dk (PHP + built CSS/JS only)
+  - **Production-ready artifact** on south.example (PHP + built CSS/JS only)
 
 `node_modules` is already in `DEFAULT_EXCLUDES`, but there is no first-class command to push **theme files only** without DB, no build step, and no manifest of what production should receive.
 
@@ -101,7 +101,7 @@ wp-dev reads this for rsync include/exclude instead of hardcoding paths.
     "themeSlug": "agency-starter"
   },
   "production": {
-    "url": "https://timework.dk"
+    "url": "https://south.example"
   }
 }
 ```
@@ -140,7 +140,7 @@ README section: **Theme development vs full site sync**
 |---------|----|-------|----------|
 | `pull production` | ✅ | ✅ all | New laptop, refresh local from live |
 | `push production` | ✅ overwrite | ✅ all | Rare; disaster recovery or deliberate full migration |
-| `push theme production` | ❌ | theme only | **Normal theme deploy to timework.dk** |
+| `push theme production` | ❌ | theme only | **Normal theme deploy to south.example** |
 | `pull theme production` | ❌ | theme only | Pull hotfix from server |
 
 ---

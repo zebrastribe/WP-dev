@@ -3,7 +3,7 @@ import { remoteWpPathFlag } from "../src/services/wpcli.js";
 
 describe("remoteWpPathFlag", () => {
   it("uses single-quoted path only (no nested double quotes)", () => {
-    const p = "/var/www/stri.be/public_html";
+    const p = "/var/www/north.example/public_html";
     const flag = remoteWpPathFlag(p);
     expect(flag).toBe(`--path='${p}'`);
     expect(flag).not.toContain('"');

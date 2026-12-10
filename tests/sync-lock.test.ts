@@ -45,9 +45,9 @@ describe("acquireSyncLock", () => {
   });
 
   it("keys the lock file by project id, not cwd", () => {
-    const lock = acquireSyncLock("timework", "pull:staging");
+    const lock = acquireSyncLock("south", "pull:staging");
     held.push(lock);
-    expect(lock.path).toBe(join(homedir(), ".wp-dev", "locks", "sync-project-timework.lock"));
+    expect(lock.path).toBe(join(homedir(), ".wp-dev", "locks", "sync-project-south.lock"));
   });
 
   it("blocks a second acquire for the same project", () => {

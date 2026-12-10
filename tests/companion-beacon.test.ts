@@ -91,7 +91,7 @@ describe("companion beacon", () => {
       site: `http://127.0.0.1:${listener.port}`,
       admin: `http://127.0.0.1:${listener.port}/admin/`,
       wpPort: listener.port,
-      productionUrl: "https://stri.be",
+      productionUrl: "https://north.example",
       updatedAt: "2026-11-05T00:00:00.000Z",
     });
     const server = await startCompanionBeacon(0);
@@ -103,7 +103,7 @@ describe("companion beacon", () => {
       expect(body.product).toBe("wp-dev");
       expect(body.companions).toHaveLength(1);
       expect(body.companions[0]?.admin).toBe(`http://127.0.0.1:${listener.port}/admin/`);
-      expect(body.companions[0]?.productionUrl).toBe("https://stri.be");
+      expect(body.companions[0]?.productionUrl).toBe("https://north.example");
       expect(body.companions[0]).not.toHaveProperty("configDir");
       const denied = await fetch(`http://127.0.0.1:${beaconPort}/health`, {
         headers: { origin: "https://evil.example" },

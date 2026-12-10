@@ -141,7 +141,7 @@ async function main(): Promise<void> {
     .description(
       "Simply.com: A record <label>.<apex> + update staging URL / SSH hints in wp-dev.config.json",
     )
-    .argument("[apex]", "e.g. stri.be — default: hostname from production.url")
+    .argument("[apex]", "e.g. north.example — default: hostname from production.url")
     .option(
       "--keep-existing-dns",
       "If that hostname already has DNS at Simply, keep it and only update wp-dev config (no overwrite)",
@@ -377,7 +377,7 @@ async function main(): Promise<void> {
     .option("--filesystem", "Check filesystem ownership profiles and writable paths")
     .option(
       "--local",
-      "Localhost only: skip staging/production SSH and DNS (safe for dogfood)",
+      "Localhost only: skip staging/production SSH and DNS (safe for local lab)",
     )
     .action(async (env: string | undefined, opts: { rsync?: boolean; http?: boolean; localHttp?: boolean; lifecycle?: boolean; filesystem?: boolean; local?: boolean }) => {
       const rsync = Boolean(opts.rsync);

@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { execa } from "execa";
 import type { LoadedConfig } from "../config/load.js";
@@ -147,7 +147,7 @@ export async function cmdSetupFromBackup(loaded: LoadedConfig, archivePath: stri
     const backupDir = join(homedir(), ".wp-dev", "backups", loaded.config.project, "local");
     const dest = join(backupDir, basename(archivePath));
     mkdirSync(backupDir, { recursive: true });
-    if (dest !== archivePath) copyFileSync(archivePath, dest);
+    if (resolve(dest) !== resolve(archivePath)) copyFileSync(archivePath, dest);
     await cmdRestore(loaded, "local", dest);
     await rewriteUrls(loaded, fromUrl, access.site);
     const check = await verifyLocalSiteUrls(loaded.configDir, loaded.config, access.site);

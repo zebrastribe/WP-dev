@@ -1,7 +1,7 @@
 # Safe upstream update — field report (June 2026)
 
 **Audience:** wp-dev maintainers  
-**Project:** timework.dk / Agency Starter (`WP-dev` clone)  
+**Project:** south.example / Agency Starter (`WP-dev` clone)  
 **Status:** Update completed successfully on local `main`  
 **Related:** `wp-dev update`, `docs/theme-deploy-for-all-users.md`, `purpose/prompt-wp-dev-maintainer-port-stability.md`
 
@@ -47,7 +47,7 @@ Committed before pull as safety net (**104 files**, commit `2140fd3`):
 - **Config schema:** `local.themePath`, `local.themeSlug`, `importWorkspace`
 - **Docs:** `docs/theme-deploy-for-all-users.md`, RFCs (some duplicated upstream)
 - **CI:** `.github/workflows/theme-tests.yml`, Playwright theme specs
-- **Scripts:** one-off theme/content patch PHP/JS (timework migration helpers)
+- **Scripts:** one-off theme/content patch PHP/JS (south migration helpers)
 
 Merged into updated `main` as commit **`668e792`**.
 
@@ -112,7 +112,7 @@ Local fork defined `DEFAULT_EXCLUDES` inline. Upstream refactored to `SAFE_SYNC_
 
 ### 2. Docker-owned files blocked git merge
 
-`content-recovery-workspace/storage/timework/repository.sqlite` was owned by **`www-data`** (container user). Git could not overwrite it during merge checkout.
+`content-recovery-workspace/storage/south/repository.sqlite` was owned by **`www-data`** (container user). Git could not overwrite it during merge checkout.
 
 **Workaround:** Remove sqlite via one-off container / fix directory ownership (`chown` host user).
 
@@ -172,7 +172,7 @@ Local `main` is **2 commits ahead** of `origin/main` (safety snapshot + merge). 
 
 ### P1 — Theme-only deploy upstream
 
-The timework fork proved the need for **`push theme` / `pull theme` / `theme build`**. See **`docs/theme-deploy-for-all-users.md`** for full spec. Upstream adoption would:
+The south fork proved the need for **`push theme` / `pull theme` / `theme build`**. See **`docs/theme-deploy-for-all-users.md`** for full spec. Upstream adoption would:
 
 - Reduce full `push production` accidents (DB overwrite)  
 - Give all Agency Starter projects a supported path  
@@ -216,7 +216,7 @@ The new Update tab should surface:
 
 ---
 
-## What timework retains locally (not on upstream yet)
+## What south retains locally (not on upstream yet)
 
 If wp-dev maintainers cherry-pick or review for upstream:
 

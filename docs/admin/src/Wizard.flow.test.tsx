@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { Wizard } from "./Wizard";
 
 vi.mock("./AdminAuthProvider", () => ({
@@ -30,7 +29,7 @@ vi.mock("./api", async (importOriginal) => {
   };
 });
 
-describe("Wizard step flow", () => {
+describe("Wizard knife-tip Environments form", () => {
   beforeEach(() => {
     localStorage.clear();
   });
@@ -40,56 +39,28 @@ describe("Wizard step flow", () => {
     localStorage.clear();
   });
 
-  it("skips Production and Staging for a new local site", async () => {
-    const user = userEvent.setup();
+  it("shows Local, Production, Staging, and Save on one surface", async () => {
     render(<Wizard />);
 
-    await screen.findByRole("radio", { name: /New local WordPress/i });
-    await user.click(screen.getByRole("radio", { name: /New local WordPress/i }));
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "Production" })).toBeNull();
+      expect(screen.getByText(/Local WordPress URL/i)).toBeTruthy();
     });
-    expect(screen.queryByRole("button", { name: "Staging" })).toBeNull();
-    expect(screen.queryByText(/DNS provider/i)).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Next →" }));
-
-    expect(await screen.findByRole("link", { name: /WordPress installer/i })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "First backup" })).toBeNull();
-
-    await user.click(screen.getByRole("button", { name: "← Previous" }));
-    expect(screen.getByRole("radio", { name: /New local WordPress/i })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Production" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Staging" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Save environments/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Next →" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: /New local WordPress/i })).toBeNull();
   });
 
-  it("keeps staging writes separate from the read-only check", async () => {
-    const user = userEvent.setup();
+  it("marks staging site URL as required and offers Probe", async () => {
     render(<Wizard />);
 
-    await user.click(await screen.findByRole("radio", { name: /Connect Production and Staging/i }));
-    await screen.findByRole("button", { name: "Production" });
-    await user.click(screen.getAllByRole("button", { name: "Next →" }).at(-1)!);
-    expect(await screen.findByText(/Dev Tools → Terminal/i)).toBeTruthy();
-    expect(screen.queryByText("Browser terminal (optional)")).toBeNull();
-
-    await user.click(screen.getByRole("button", { name: "Staging" }));
-    expect(screen.getByRole("checkbox", { name: "Localhost lab" })).toBeTruthy();
-    expect(screen.getByRole("checkbox", { name: "My own server" })).toBeTruthy();
-
-    await user.click(screen.getByRole("checkbox", { name: "Localhost lab" }));
-    expect(screen.getByText(/127\.0\.0\.1:18080/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Run staging check" })).toBeNull();
-
-    await user.click(screen.getByRole("checkbox", { name: "My own server" }));
-    expect(screen.getByText(/127\.0\.0\.1:18080/)).toBeTruthy();
-    expect(screen.getByText("Staging uses")).toBeTruthy();
-
-    const check = screen.getByRole("button", { name: "Check connection" });
-    expect(check).toHaveProperty("disabled", true);
-    expect(screen.getByText(/Enter host, user, path, and URL/)).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Database" })).toBeTruthy();
-    expect(screen.queryByText("Individual checks")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Run readiness check" })).toBeNull();
-    expect(screen.queryByText(/Ready — click the button/)).toBeNull();
-    expect(screen.queryByDisplayValue("staging.example.invalid")).toBeNull();
-    expect(screen.queryByText("Browser terminal (optional)")).toBeNull();
+    await screen.findByRole("heading", { name: "Staging" });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Probe staging/i })).toBeTruthy();
+    });
+    expect(screen.getAllByText(/required for DB sync/i).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: /Generate SSH key/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Copy public key/i })).toBeTruthy();
   });
 });

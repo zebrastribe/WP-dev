@@ -1,12 +1,14 @@
 /**
  * Host prerequisites for wp-dev (Docker + tools used by pull/push).
  * Run from: npm run check | npm run setup
+ * Local-only first start: node scripts/check-prereqs.mjs --local (Docker only).
  */
 import { execSync } from "node:child_process";
 import { platform } from "node:os";
 
 const isMac = platform() === "darwin";
 const isWin = platform() === "win32";
+const localOnly = process.argv.includes("--local");
 
 function run(label, cmd) {
   try {
@@ -48,13 +50,17 @@ if (!run("Docker Compose v2", "docker compose version")) {
   ]);
   ok = false;
 }
-if (!run("SSH client", "ssh -V")) {
-  macHint("SSH", ["SSH is built into macOS. If missing, run: xcode-select --install"]);
-  ok = false;
-}
-if (!run("rsync", "rsync --version")) {
-  macHint("rsync", ["rsync is included on macOS. If missing, install Xcode Command Line Tools."]);
-  ok = false;
+if (!localOnly) {
+  if (!run("SSH client", "ssh -V")) {
+    macHint("SSH", ["SSH is built into macOS. If missing, run: xcode-select --install"]);
+    ok = false;
+  }
+  if (!run("rsync", "rsync --version")) {
+    macHint("rsync", ["rsync is included on macOS. If missing, install Xcode Command Line Tools."]);
+    ok = false;
+  }
+} else {
+  console.error("wp-dev: local-only check — skipping ssh/rsync until a remote Sync/Backup runs.");
 }
 
 if (!ok) {

@@ -1,7 +1,7 @@
 # Admin terminal, runner auth, and CI — field report (June 2026)
 
 **Audience:** wp-dev maintainers  
-**Project:** timework.dk (`WP-dev` clone on `zebrastribe/WP-dev`)  
+**Project:** south.example (`WP-dev` clone on `zebrastribe/WP-dev`)  
 **Status:** Fixes shipped on `main` (see commits below); this note is for upstream review and any remaining product work  
 **Related:** `purpose/note-safe-update-june-2026.md`, `docs/admin/README.md`
 
@@ -154,7 +154,7 @@ Coverage restored to **~44%**.
 
 ---
 
-## Commits reference (timework fork → `main`)
+## Commits reference (south fork → `main`)
 
 | Commit | Summary |
 |--------|---------|
@@ -199,5 +199,5 @@ On GitHub Actions:
 ---
 
 **Report date:** 2026-06-20  
-**Reporter context:** timework.dk / Agency Starter local clone  
+**Reporter context:** south.example / Agency Starter local clone  
 **Repo:** `https://github.com/zebrastribe/WP-dev` (`main` @ `6fdaeea` or later)

@@ -18,10 +18,6 @@ import { logAdmin } from "./adminLog";
 import { EXAMPLE_WP_DEV_CONFIG } from "./generated/exampleConfig";
 import { useRunnerSecrets } from "./useRunnerSecrets";
 
-const STEP_LABELS = ["Connect", "Live SSH", "Staging", "First backup", "Ready"] as const;
-/** Wizard step index for staging — always in the rail (optional via checkbox). */
-const STAGING_STEP = 2;
-
 type SetupWorkflow = "pull" | "local-only";
 
 /** Best-effort site URL from SSH hostname (for DB search-replace after pull). */
@@ -29,19 +25,6 @@ function guessSiteUrlFromSshHost(host: string): string {
   const h = host.trim().toLowerCase().replace(/^ssh\./, "");
   if (!h || !h.includes(".")) return "";
   return `https://${h}`;
-}
-
-function isMacBrowser(): boolean {
-  if (typeof navigator === "undefined") return false;
-  return /Mac/i.test(navigator.platform || navigator.userAgent);
-}
-
-function wizardStepAfter(current: number): number {
-  return Math.min(STEP_LABELS.length - 1, current + 1);
-}
-
-function wizardStepBefore(current: number): number {
-  return Math.max(0, current - 1);
 }
 
 type WizardAlert = { tone: "info" | "success" | "error"; text: string };
@@ -174,7 +157,7 @@ function generateHttpAuthPassword(): string {
 }
 
 function defaultHttpAuth(): NonNullable<Remote["httpAuth"]> {
-  return { enabled: true, username: "staging", password: generateHttpAuthPassword() };
+  return { enabled: false, username: "staging", password: generateHttpAuthPassword() };
 }
 
 function parseHttpAuthFromConfig(staging: Remote | undefined): Remote["httpAuth"] | undefined {
@@ -288,12 +271,7 @@ function alignLocalUrlToCurrentBrowser(url: string): { value: string; changed: b
 
 export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "http-auth" } = {}) {
   const { authenticated, authVersion, requestUnlock } = useAdminAuth();
-  const {
-    terminalAuth,
-    runnerMessage,
-    canRun,
-  } = useRunnerSecrets("Unlock admin and run npm run wp-dev -- up to enable browser deploy.");
-  const [step, setStep] = useState(0);
+  const { terminalAuth } = useRunnerSecrets("Waiting for admin session and runners…");
   const [data, setData] = useState<WizardData>(defaults);
   /** Full on-disk config so Wizard save does not drop unknown keys (e.g. sync.*). */
   const [existingConfig, setExistingConfig] = useState<Record<string, unknown> | null>(null);
@@ -346,6 +324,14 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
     if (terminalAuth) setTerminalAuthDraft(terminalAuth);
   }, [terminalAuth]);
 
+  // Knife-tip: one form — SSH + domains/ports — no workflow quiz / step rail.
+  useEffect(() => {
+    if (surface !== "setup") return;
+    setSetupWorkflow("pull");
+    setServerOn(true);
+    setLabOn(false);
+  }, [surface]);
+
   useEffect(() => {
     setPathVerified((prev) => ({ ...prev, staging: false }));
   }, [data.staging.host, data.staging.user, data.staging.path]);
@@ -353,28 +339,6 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
   useEffect(() => {
     setPathVerified((prev) => ({ ...prev, production: false }));
   }, [data.production.host, data.production.user, data.production.path]);
-
-  const goStep = useCallback((n: number) => {
-    const i = Math.max(0, Math.min(STEP_LABELS.length - 1, n));
-    logAdmin("info", `Wizard: step → ${i + 1} ${STEP_LABELS[i]}`);
-    setStep(i);
-  }, []);
-
-  const goNext = useCallback(() => {
-    setStep((s) => {
-      if (setupWorkflow === "local-only" && s < 4) return 4;
-      if (s === 2) return 4;
-      return wizardStepAfter(s);
-    });
-  }, [setupWorkflow]);
-
-  const goPrev = useCallback(() => {
-    setStep((s) => {
-      if (s === 4) return setupWorkflow === "local-only" ? 0 : 2;
-      if (s === 3) return setupWorkflow === "local-only" ? 0 : 2;
-      return wizardStepBefore(s);
-    });
-  }, [setupWorkflow]);
 
   useEffect(() => {
     logAdmin("info", "Wizard: opened");
@@ -472,7 +436,12 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
           const own = readOwnStaging();
           const labRemembered = localStorage.getItem(LAB_FLAG) === "1";
           setLabOn(choice === "localhost" || labRemembered);
-          setServerOn(choice === "server" || (choice === "localhost" && Boolean(own?.host)));
+          // Knife-tip setup always opens Staging fields (placeholders are cleared below).
+          setServerOn(
+            surface === "setup"
+              ? choice !== "localhost"
+              : choice === "server" || (choice === "localhost" && Boolean(own?.host)),
+          );
           setStagingPick(choice === "localhost" ? "lab" : "server");
           if (choice === "localhost") {
             setData((current) => ({
@@ -486,6 +455,11 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
                 port: typeof own?.port === "number" ? own.port : undefined,
                 identityFile: own?.identityFile ?? "",
               },
+            }));
+          } else if (surface === "setup" && choice === "skip") {
+            setData((current) => ({
+              ...current,
+              staging: { ...current.staging, host: "", user: "", path: "", url: "" },
             }));
           }
           setUseProviderIntegration(Boolean(loaded.simply));
@@ -760,7 +734,18 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
                       : null;
               if (which) {
                 setPathVerified((prev) => ({ ...prev, [which]: true }));
+                const pathMatch = (status.output || "").match(/Path OK:\s*(\S+)/);
+                if (pathMatch?.[1] && which === "staging" && !data.staging.path.trim()) {
+                  patchRemote("staging", "path", pathMatch[1]);
+                }
+                if (pathMatch?.[1] && which === "production" && !data.production.path.trim()) {
+                  patchRemote("production", "path", pathMatch[1]);
+                }
               }
+            }
+            if (ok && action === "generate_keypair") {
+              patchRemote("staging", "identityFile", ".wpdev/ssh/id_ed25519");
+              patchRemote("production", "identityFile", ".wpdev/ssh/id_ed25519");
             }
             if (!ok && (action === "ssh_test" || action === "wpdev_doctor")) {
               const envArg = args?.env;
@@ -875,7 +860,7 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
         requestUnlock();
         setAlert({
           tone: "error",
-          text: "Unlock admin first (top right). Paste WPDEV_ADMIN_SAVE_TOKEN from docker/.env once per browser session.",
+          text: "Admin session required before saving. On localhost it unlocks automatically — wait a moment and try again.",
         });
         return;
       }
@@ -885,10 +870,10 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
           ? { ...PRODUCTION_PLACEHOLDER, user: data.production.user.trim() || "deploy" }
           : { ...data.production };
       if (workflow === "pull") {
-        if (!production.host.trim() || !production.user.trim() || !production.path.trim()) {
+        if (!production.host.trim() || !production.user.trim()) {
           setAlert({
             tone: "error",
-            text: "SSH host, user, and remote WordPress path are required. Fill them on the SSH server step.",
+            text: "Production SSH host and user are required (path can wait for Probe).",
           });
           return;
         }
@@ -899,9 +884,12 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
         if (!production.url.trim()) {
           setAlert({
             tone: "error",
-            text: "Add the live site URL (e.g. https://example.com) so wp-dev can fix database links after pull — or use an SSH hostname that looks like a domain.",
+            text: "Add the live site URL (required for DB sync), e.g. https://example.com.",
           });
           return;
+        }
+        if (!production.path.trim()) {
+          production = { ...production, path: "/var/www/html" };
         }
       }
       if (stagingChoice === "server") {
@@ -910,12 +898,11 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
           !entered.host.trim() ||
           entered.host.includes("example.invalid") ||
           !entered.user.trim() ||
-          !entered.path.trim() ||
           !entered.url.trim()
         ) {
           setAlert({
             tone: "error",
-            text: "Fill the staging SSH host, user, WordPress path, and site URL, or turn the server off.",
+            text: "Fill staging SSH host, user, and site URL (path optional — Probe can fill it), or turn Staging off.",
           });
           return;
         }
@@ -938,9 +925,12 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
       } catch {
         // The browser can refuse storage. The saved staging target still writes.
       }
-      const staging =
+      const stagingRaw =
         stagingChoice === "server"
-          ? { ...data.staging }
+          ? {
+              ...data.staging,
+              path: data.staging.path.trim() || "/var/www/html",
+            }
           : stagingChoice === "localhost"
             ? {
                 ...data.staging,
@@ -952,6 +942,7 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
                 identityFile: LOCALHOST_STAGING.identityFile,
               }
             : { ...STAGING_PLACEHOLDER, user: production.user || data.staging.user || "deploy" };
+      const staging = stagingRaw;
       const payload = toJson({ ...data, staging, production }, existingConfig);
       const res = await saveWpDevConfig(payload);
       if (!res.ok) {
@@ -1010,10 +1001,9 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
       setAlert({
         tone: "success",
         text:
-          "Saved wp-dev.config.json. If you changed project or ports, run: wp-dev down && wp-dev up — then open your local WordPress URL." +
+          "Saved. Backup and Sync are ready. If you changed the local port, run: wp-dev down && wp-dev up." +
           extra,
       });
-      goStep(4);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       logAdmin("error", "Wizard: save threw", msg);
@@ -1030,7 +1020,6 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
     Boolean(data.staging.host.trim()) &&
     !data.staging.host.includes("example.invalid") &&
     Boolean(data.staging.user.trim()) &&
-    Boolean(data.staging.path.trim()) &&
     Boolean(data.staging.url.trim());
   const localUrlLooksValid = (() => {
     try {
@@ -1040,16 +1029,8 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
       return false;
     }
   })();
-  const localLink = data.local.url.trim();
-  const productionLink = data.production.url.trim();
-  const stagingLink = hasStagingServer ? data.staging.url.trim() : "";
-  const adminSelfLink = `${window.location.origin}/admin/`;
-  const installLink = localLink ? `${localLink.replace(/\/$/, "")}/wp-admin/install.php` : "";
   const workflow = setupWorkflow ?? "pull";
-  const permissionsOk =
-    localStatus?.writable.wpContent &&
-    localStatus?.writable.plugins &&
-    localStatus?.writable.upgrade;
+  void localStatus;
   if (loading) {
     return (
       <p className="text-sm text-slate-600 dark:text-slate-400">
@@ -1202,35 +1183,11 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
 
   return (
     <div className="w-full space-y-6">
-      {surface === "setup" && (
-      <div className="flex flex-wrap gap-2 text-xs">
-        {(workflow === "local-only"
-          ? [
-              { step: 0, label: "This computer" },
-              { step: 4, label: "Ready" },
-            ]
-          : [
-              { step: 0, label: "This computer" },
-              { step: 1, label: "Production" },
-              { step: 2, label: "Staging" },
-              { step: 4, label: "Ready" },
-            ]
-        ).map((item) => (
-          <button
-            key={item.label}
-            type="button"
-            onClick={() => goStep(item.step)}
-            className={`rounded-full px-3 py-1 font-medium ${
-              step === item.step
-                ? "bg-brand-600 text-white"
-                : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-      )}
+      {surface === "setup" ? (
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Local port, SSH keys, and Staging / Production hosts. Probe fills the WordPress path when it can.
+        </p>
+      ) : null}
       {alertBox}
       {surface === "setup" && terminalRun && (
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-700 dark:bg-slate-900/50">
@@ -1243,84 +1200,10 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
         </div>
       )}
 
-      {step === 0 && surface === "setup" && (
+      {surface === "setup" && (
         <div className="space-y-4">
-          {localStatus?.needsSetup && (
-            <div className="rounded-lg border-2 border-brand-500 bg-brand-50 p-4 dark:border-brand-600 dark:bg-brand-950/30">
-              <p className="text-base font-bold text-brand-900 dark:text-brand-100">Getting started</p>
-              <p className="mt-1 text-sm text-brand-800 dark:text-brand-200">
-                This clone has no synced WordPress site yet. Complete this wizard, then pull from remote or install
-                WordPress locally.
-              </p>
-              {!localStatus.adminBuilt && (
-                <p className="mt-2 text-xs text-amber-800 dark:text-amber-200">
-                  Admin UI not built — from the repo root run:{" "}
-                  <code className="rounded bg-white/80 px-1 dark:bg-slate-900">npm run setup</code>
-                </p>
-              )}
-              {!permissionsOk && localStatus && (
-                <p className="mt-2 text-xs text-amber-800 dark:text-amber-200">
-                  WordPress file permissions look wrong (plugins may fail to update). Run:{" "}
-                  <code className="rounded bg-white/80 px-1 dark:bg-slate-900">npm run wp-dev -- up</code>
-                </p>
-              )}
-              {isMacBrowser() && (
-                <p className="mt-2 text-xs text-brand-800 dark:text-brand-200">
-                  macOS: from the repo folder run{" "}
-                  <code className="rounded bg-white/80 px-1 dark:bg-slate-900">npm run quickstart</code>{" "}
-                  — checks Docker Desktop, starts the stack, and opens this wizard. Keep the project under your home
-                  folder so Docker can bind-mount <code className="rounded bg-white/80 px-1 dark:bg-slate-900">wordpress/</code>.
-                </p>
-              )}
-            </div>
-          )}
-          <fieldset className="space-y-2 rounded-lg border border-slate-200 p-4 dark:border-slate-700">
-            <legend className="px-1 text-sm font-semibold text-slate-800 dark:text-slate-100">
-              What do you want to do?
-            </legend>
-            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-900/50">
-              <input
-                type="radio"
-                name="setup-workflow"
-                checked={workflow === "pull"}
-                onChange={() => {
-                  setSetupWorkflow("pull");
-                  logAdmin("info", "Wizard: workflow → pull from remote");
-                }}
-                className="mt-1"
-              />
-              <span>
-                <span className="block text-sm font-medium text-slate-900 dark:text-white">
-                  Connect Production and Staging
-                </span>
-                <span className="text-xs text-slate-600 dark:text-slate-400">
-                  Save the servers here. Pull and push are on Sync.
-                </span>
-              </span>
-            </label>
-            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-900/50">
-              <input
-                type="radio"
-                name="setup-workflow"
-                checked={workflow === "local-only"}
-                onChange={() => {
-                  setSetupWorkflow("local-only");
-                  logAdmin("info", "Wizard: workflow → local-only");
-                }}
-                className="mt-1"
-              />
-              <span>
-                <span className="block text-sm font-medium text-slate-900 dark:text-white">
-                  New local WordPress
-                </span>
-                <span className="text-xs text-slate-600 dark:text-slate-400">
-                  Skip the servers. Save, then open the WordPress installer.
-                </span>
-              </span>
-            </label>
-          </fieldset>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Project id names this computer’s Docker project. The URL is where WordPress opens.
+            Local WordPress URL (port). Project id names this computer’s Docker project.
           </p>
           <label className="block">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-400">Project id *</span>
@@ -1342,7 +1225,7 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
         </div>
       )}
 
-      {step === 0 && surface === "tools" && (
+      {surface === "tools" && (
         <div className="space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Project files</h2>
@@ -1450,7 +1333,7 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
         </div>
       )}
 
-      {surface === "setup" && step === 1 && (
+      {surface === "setup" && (
         <div className="space-y-4">
           {workflow === "local-only" && (
             <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-100">
@@ -1458,8 +1341,9 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
               server.
             </p>
           )}
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Production</h2>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Production SSH. Staging is optional and comes next. Saved as production in the config.
+            SSH host, user, and site URL. Path can be empty — Probe fills it when possible.
           </p>
           <label className="block">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
@@ -1485,7 +1369,7 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
           </label>
           <label className="block">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              Live WordPress path{workflow === "pull" ? " *" : ""}
+              Live WordPress path (optional — Probe fills it)
             </span>
             <input
               className={input}
@@ -1496,7 +1380,7 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
           </label>
           <label className="block">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              Live site URL {workflow === "pull" ? "(optional if SSH host is a domain)" : ""}
+              Live site URL (required for DB sync)
             </span>
             <input
               className={input}
@@ -1518,48 +1402,24 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
             The shell is under Dev Tools → Terminal. Output from buttons on this page shows in the panel above.
           </p>
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-200">
-            <p className="font-semibold text-slate-800 dark:text-slate-100">SSH key setup (required)</p>
-            <p className="mt-1 font-semibold text-amber-700 dark:text-amber-300">
-              Create the key on this computer, then upload <code>~/.ssh/id_ed25519.pub</code> to your hosting SSH keys before pull/push.
+            <p className="font-semibold text-slate-800 dark:text-slate-100">SSH key</p>
+            <p className="mt-1 text-slate-600 dark:text-slate-300">
+              Generate once, copy the public key into your host’s SSH keys panel, then Probe/Save connections above.
             </p>
-            <figure className="mt-3" aria-label="Where the SSH key goes">
-              <div className="grid gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-stretch">
-                <div className="rounded border border-slate-200 bg-white p-2 dark:border-slate-600 dark:bg-slate-800">
-                  <p className="font-semibold text-slate-800 dark:text-slate-100">This computer</p>
-                  <p className="mt-1">Private key stays here.</p>
-                  <p className="mt-1 font-mono">~/.ssh/id_ed25519</p>
-                </div>
-                <p className="self-center text-center text-sm font-semibold text-slate-500" aria-hidden="true">
-                  →
-                </p>
-                <div className="rounded border border-slate-200 bg-white p-2 dark:border-slate-600 dark:bg-slate-800">
-                  <p className="font-semibold text-slate-800 dark:text-slate-100">Hosting panel</p>
-                  <p className="mt-1">Paste the public key only.</p>
-                  <p className="mt-1 font-mono">id_ed25519.pub</p>
-                </div>
-              </div>
-              <figcaption className="mt-2 text-slate-600 dark:text-slate-300">
-                The word in quotes is a label stored on the key. Type the login in the user and host fields above.
-                Simply uses the account user and <span className="font-mono">ssh.simply.com</span>. Hetzner uses{" "}
-                <span className="font-mono">root</span> and the server IP.
-              </figcaption>
-            </figure>
-            <ol className="mt-2 list-inside list-decimal space-y-1">
-              <li>
-                On this computer: <code>ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -C &quot;label&quot;</code>
-              </li>
-              <li>Show SSH public key reads that file. It does not create a key.</li>
-              <li>Add <code>~/.ssh/id_ed25519.pub</code> to your hosting SSH keys in the control panel.</li>
-              <li>Use the hosting SSH hostname and user in the fields above.</li>
-              <li>Run the path check. It must work without a password prompt.</li>
-            </ol>
             <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void runTerminalCommand("generate ed25519 keypair", "plain", "generate_keypair")}
+                className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                Generate SSH key
+              </button>
               <button
                 type="button"
                 onClick={() => void runTerminalCommand(buildKeypairCommand(), "plain", "show_host_pubkey")}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
               >
-                Show SSH public key
+                Copy public key
               </button>
               <button
                 type="button"
@@ -1575,7 +1435,7 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
                 }
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
               >
-                Verify path (production)
+                Probe production
               </button>
               <button
                 type="button"
@@ -1660,39 +1520,15 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
         </div>
       )}
 
-      {surface === "setup" && step === STAGING_STEP && (
+      {surface === "setup" && (
         <div className="space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Staging</h2>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Turn on the localhost lab, your own server, or both. WP-dev Local stays this site.
+              SSH host, user, and site URL. Path can be empty — Probe fills it when possible.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <label
-              className={`min-w-[11rem] cursor-pointer rounded-xl border px-3 py-2.5 text-left ${
-                labOn
-                  ? "border-brand-600 bg-brand-50"
-                  : "border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900"
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={labOn}
-                  aria-label="Localhost lab"
-                  onChange={(e) => {
-                    const on = e.target.checked;
-                    logAdmin("info", `Wizard: localhost lab → ${on ? "on" : "off"}`);
-                    setLabOn(on);
-                    if (on && !serverOn) setStagingPick("lab");
-                  }}
-                  className="rounded border-slate-300"
-                />
-                <span className="block text-sm font-semibold text-slate-900 dark:text-white">Localhost lab</span>
-              </span>
-              <span className="mt-0.5 block pl-6 text-xs text-slate-500">WordPress on this computer</span>
-            </label>
             <label
               className={`min-w-[11rem] cursor-pointer rounded-xl border px-3 py-2.5 text-left ${
                 serverOn
@@ -1704,12 +1540,13 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
                 <input
                   type="checkbox"
                   checked={serverOn}
-                  aria-label="My own server"
+                  aria-label="Staging server"
                   onChange={(e) => {
                     const on = e.target.checked;
-                    logAdmin("info", `Wizard: own staging server → ${on ? "on" : "off"}`);
+                    logAdmin("info", `Wizard: staging server → ${on ? "on" : "off"}`);
                     setServerOn(on);
-                    if (on && !labOn) setStagingPick("server");
+                    setLabOn(false);
+                    if (on) setStagingPick("server");
                     if (on) {
                       setData((d) => {
                         if (!d.staging.host.includes("example.invalid") && !isLoopbackHost(d.staging.host)) return d;
@@ -1719,52 +1556,11 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
                   }}
                   className="rounded border-slate-300"
                 />
-                <span className="block text-sm font-semibold text-slate-900 dark:text-white">My own server</span>
+                <span className="block text-sm font-semibold text-slate-900 dark:text-white">Staging server</span>
               </span>
-              <span className="mt-0.5 block pl-6 text-xs text-slate-500">SSH host, user, path, and URL</span>
+              <span className="mt-0.5 block pl-6 text-xs text-slate-500">SSH + domain — then Backup and Sync work</span>
             </label>
           </div>
-          {labOn && serverOn ? (
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-slate-600 dark:text-slate-300">Staging uses</span>
-              <button
-                type="button"
-                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                  stagingPick === "lab"
-                    ? "border-brand-600 bg-brand-50 text-brand-700"
-                    : "border-slate-300 bg-white text-slate-800 dark:border-slate-600 dark:bg-slate-900"
-                }`}
-                onClick={() => setStagingPick("lab")}
-              >
-                Localhost lab
-              </button>
-              <button
-                type="button"
-                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                  stagingPick === "server"
-                    ? "border-brand-600 bg-brand-50 text-brand-700"
-                    : "border-slate-300 bg-white text-slate-800 dark:border-slate-600 dark:bg-slate-900"
-                }`}
-                onClick={() => setStagingPick("server")}
-              >
-                My own server
-              </button>
-            </div>
-          ) : null}
-          {labOn ? (
-            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-200">
-              <p>Localhost lab is a WordPress site on this computer, at {LOCALHOST_STAGING.url}.</p>
-              <p>
-                SSH is {LOCALHOST_STAGING.host}, port {LOCALHOST_STAGING.port}, user {LOCALHOST_STAGING.user}, path{" "}
-                {LOCALHOST_STAGING.path}.
-              </p>
-              <p>
-                Start it once from the project folder with{" "}
-                <code className="rounded bg-white px-1 dark:bg-slate-900">./infra/lab-up.sh</code>. Save on the last
-                step stores this connection.
-              </p>
-            </div>
-          ) : null}
           {serverOn ? (
             <div className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2">
@@ -1772,8 +1568,8 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
                   [
                     ["host", "SSH host", "ssh.example.com"],
                     ["user", "SSH user", "deploy"],
-                    ["path", "WordPress path", "/var/www/example"],
-                    ["url", "Site URL", "https://staging.example.com"],
+                    ["path", "WordPress path (optional)", "/var/www/example"],
+                    ["url", "Site URL (required for DB sync)", "https://staging.example.com"],
                   ] as const
                 ).map(([key, label, hint]) => (
                   <label key={key} className="block">
@@ -1782,6 +1578,8 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
                       className={input}
                       value={data.staging[key]}
                       placeholder={hint}
+                      required={key === "url" || key === "host" || key === "user"}
+                      /* path stays optional — Probe auto-fills */
                       onChange={(e) => patchRemote("staging", key, e.target.value)}
                     />
                   </label>
@@ -1824,14 +1622,14 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
                     })
                   }
                 >
-                  {terminalRun?.running ? "Checking…" : "Check connection"}
+                  {terminalRun?.running ? "Probing…" : "Probe staging"}
                 </button>
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                   {pathVerified.staging
                     ? "Connected. The path is the WordPress root."
                     : ownServerReady
-                      ? "Not checked yet."
-                      : "Enter host, user, path, and URL, then check the connection."}
+                      ? "Not checked yet — Probe can fill an empty path."
+                      : "Enter host, user, and site URL, then Probe."}
                 </p>
               </div>
               <p className="text-sm text-slate-600 dark:text-slate-400">
@@ -2113,160 +1911,19 @@ export function Wizard({ surface = "setup" }: { surface?: "setup" | "tools" | "h
         </details>
       )}
 
-      {surface === "setup" && step === 3 && (
-        <div className="space-y-4">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">First backup</h2>
-            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Take a real backup (DB + files) before you rely on Staging. This is{" "}
-              <strong>not</strong> a full-site push. Day-to-day copies use Sync, with Theme files selected.
-            </p>
-          </div>
-          {!canRun ? (
-            <p className="text-sm text-amber-800 dark:text-amber-200">{runnerMessage}</p>
-          ) : null}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={!canRun || Boolean(terminalRun?.running)}
-              className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-              onClick={() =>
-                void runTerminalCommand(
-                  "npm run wp-dev -- backup local --files",
-                  "plain",
-                  "backup_create",
-                  { env: "local", kind: "full" },
-                )
-              }
-            >
-              Backup Dev (full)
-            </button>
-            {hasStagingServer ? (
-              <button
-                type="button"
-                disabled={!canRun || Boolean(terminalRun?.running)}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold dark:border-slate-600 disabled:opacity-50"
-                onClick={() =>
-                  void runTerminalCommand(
-                    "npm run wp-dev -- backup staging --files",
-                    "plain",
-                    "backup_create",
-                    { env: "staging", kind: "full" },
-                  )
-                }
-              >
-                Backup Staging (full)
-              </button>
-            ) : null}
-          </div>
-          <p className="text-xs text-slate-500">
-            Save config on earlier steps if SSH changed. Full-site push/pull lives under the Sync tab
-            (marked Destructive) — not here.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={onSave}
-              disabled={saving || !!saveBlocked}
-              title={saveBlocked || undefined}
-              className="rounded-lg border border-slate-200 px-4 py-2 text-sm dark:border-slate-600 disabled:opacity-50"
-            >
-              {saving ? "Saving…" : saveBlocked ? "Save blocked" : "Save environment"}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {surface === "setup" && step === 4 && (
-        <div className="space-y-4">
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm dark:border-emerald-900 dark:bg-emerald-950/40">
-            <p className="font-semibold text-emerald-900 dark:text-emerald-100">Next steps</p>
-            {workflow === "pull" && !localStatus?.hasSyncedContent && (
-              <ol className="mt-2 list-inside list-decimal space-y-1 text-emerald-900 dark:text-emerald-100">
-                <li>Open Sync and pull Production or Staging onto this computer.</li>
-                <li>When the pull finishes, open Localhost below to verify the site.</li>
-                <li>Backups are on the Backup tab. Theme files are under Advanced.</li>
-              </ol>
-            )}
-            {workflow === "local-only" && !localStatus?.wpInstalled && (
-              <ol className="mt-2 list-inside list-decimal space-y-1 text-emerald-900 dark:text-emerald-100">
-                <li>Open the WordPress installer link below and complete setup.</li>
-                <li>Return here anytime for pull/push commands and backups.</li>
-              </ol>
-            )}
-            {localStatus?.hasSyncedContent && localStatus.wpInstalled && (
-              <p className="mt-2 text-emerald-900 dark:text-emerald-100">
-                Your local site looks ready. Open the links below to verify staging and production.
-              </p>
-            )}
-          </div>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Open these links to verify your environment after save/sync.
-          </p>
-          <div className="grid gap-3">
-            <a
-              href={adminSelfLink}
-              className="rounded-lg border-2 border-brand-500 bg-brand-50 px-4 py-3 text-sm font-medium text-brand-900 dark:border-brand-600 dark:bg-brand-950/40 dark:text-brand-100"
-            >
-              wp-dev admin (this wizard): {adminSelfLink}
-            </a>
-            {installLink && !localStatus?.wpInstalled && (
-              <a
-                href={installLink}
-                target="_blank"
-                rel="noreferrer"
-                className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm dark:border-slate-700 dark:bg-slate-900"
-              >
-                WordPress installer: {installLink}
-              </a>
-            )}
-            <a
-              href={localLink || "#"}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm dark:border-slate-700 dark:bg-slate-900"
-            >
-              Localhost: {localLink || "Not set"}
-            </a>
-            <a
-              href={stagingLink || "#"}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm dark:border-slate-700 dark:bg-slate-900"
-            >
-              Staging: {stagingLink || "Not set"}
-            </a>
-            <a
-              href={productionLink || "#"}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm dark:border-slate-700 dark:bg-slate-900"
-            >
-              Production: {productionLink || "Not set"}
-            </a>
-          </div>
-        </div>
-      )}
-
       {surface === "setup" && (
-      <div className="flex justify-between border-t border-slate-100 pt-4 dark:border-slate-800">
-        <button
-          type="button"
-          disabled={step === 0}
-          onClick={goPrev}
-          className="text-sm text-slate-600 hover:text-slate-900 disabled:opacity-40 dark:text-slate-400"
-        >
-          ← Previous
-        </button>
-        <button
-          type="button"
-          disabled={step === STEP_LABELS.length - 1}
-          onClick={goNext}
-          className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
-        >
-          {step === STEP_LABELS.length - 1 ? "Finish" : "Next →"}
-        </button>
-      </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <p className="text-xs text-slate-500">After Save, Backup and Sync work without further ceremony.</p>
+          <button
+            type="button"
+            onClick={() => void onSave()}
+            disabled={saving || !!saveBlocked}
+            title={saveBlocked || undefined}
+            className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+          >
+            {saving ? "Saving…" : saveBlocked ? "Save blocked" : "Save environments"}
+          </button>
+        </div>
       )}
     </div>
   );

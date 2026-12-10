@@ -59,4 +59,4 @@ Mounted in Docker at `/import-storage/{project}/`.
 
 ## Architecture docs
 
-See `/content-recovery-workspace/` in the parent timework repo for full architecture documentation.
+See `/content-recovery-workspace/` in the parent south repo for full architecture documentation.

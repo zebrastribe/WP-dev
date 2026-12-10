@@ -34,9 +34,9 @@ describe("import-basic-auth", () => {
     const dir = mkdtempSync(join(tmpdir(), "wpdev-import-dir-"));
     try {
       mkdirSync(join(dir, "api"), { recursive: true });
-      writeImportRemoteConfig(dir, "timework", { user: "u", password: "p" });
+      writeImportRemoteConfig(dir, "south", { user: "u", password: "p" });
       expect(readFileSync(join(dir, ".htaccess"), "utf8")).toContain("RewriteEngine On");
-      expect(readFileSync(join(dir, "project.env"), "utf8")).toContain("WPDEV_PROJECT=timework");
+      expect(readFileSync(join(dir, "project.env"), "utf8")).toContain("WPDEV_PROJECT=south");
       expect(readFileSync(join(dir, "api", "import.auth.env"), "utf8")).toContain(
         "IMPORT_BASIC_AUTH_USER=u",
       );

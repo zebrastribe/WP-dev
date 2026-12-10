@@ -28,13 +28,13 @@ describe("detectTablePrefixFromSqlDump", () => {
 
 describe("detectSiteUrlFromSqlDump", () => {
   it("reads a plain siteurl", () => {
-    const sql = "INSERT INTO `wp_options` VALUES (2,'siteurl','https://stri.be','on');";
-    expect(detectSiteUrlFromSqlDump(sql)).toBe("https://stri.be");
+    const sql = "INSERT INTO `wp_options` VALUES (2,'siteurl','https://north.example','on');";
+    expect(detectSiteUrlFromSqlDump(sql)).toBe("https://north.example");
   });
 
   it("unescapes dumped slashes", () => {
-    const sql = "INSERT INTO `wp_options` VALUES (2,'siteurl','https:\\/\\/stri.be','on');";
-    expect(detectSiteUrlFromSqlDump(sql)).toBe("https://stri.be");
+    const sql = "INSERT INTO `wp_options` VALUES (2,'siteurl','https:\\/\\/north.example','on');";
+    expect(detectSiteUrlFromSqlDump(sql)).toBe("https://north.example");
   });
 
   it("returns undefined when siteurl is missing", () => {
@@ -58,11 +58,11 @@ describe("readSqlDumpHints", () => {
   it("reads prefix and site URL from the start of a large dump", async () => {
     const dir = mkdtempSync(join(tmpdir(), "wpdev-sql-"));
     const path = join(dir, "db.sql");
-    const head = "CREATE TABLE `wp_options` (id int);\nINSERT INTO `wp_options` VALUES (2,'siteurl','https://stri.be','on');\n";
+    const head = "CREATE TABLE `wp_options` (id int);\nINSERT INTO `wp_options` VALUES (2,'siteurl','https://north.example','on');\n";
     writeFileSync(path, head + "x".repeat(2_000_000));
     await expect(readSqlDumpHints(path)).resolves.toEqual({
       prefix: "wp_",
-      siteUrl: "https://stri.be",
+      siteUrl: "https://north.example",
     });
   });
 });

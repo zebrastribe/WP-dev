@@ -5,8 +5,8 @@ The import workspace deploys **separately** from WordPress theme/content (`wp-de
 ## Recommended: Staging first
 
 ```
-https://staging.timework.dk/import/     ← editorial workspace
-https://staging.timework.dk/            ← WordPress QA site
+https://staging.south.example/import/     ← editorial workspace
+https://staging.south.example/            ← WordPress QA site
 ```
 
 Do **not** leave `/import/` open on production after content is imported.
@@ -24,7 +24,7 @@ npm run wp-dev -- import ingest
 This produces:
 
 - `wordpress/import/` — SPA + PHP API
-- `content-recovery-workspace/storage/timework/` — SQLite + exports
+- `content-recovery-workspace/storage/south/` — SQLite + exports
 
 ---
 
@@ -33,11 +33,11 @@ This produces:
 ```json
 {
   "staging": {
-    "host": "staging.timework.dk",
-    "user": "timework.dk",
-    "path": "/var/www/staging.timework.dk/public_html",
-    "url": "https://staging.timework.dk",
-    "identityFile": "/home/you/.ssh/timework-simply.pem"
+    "host": "staging.south.example",
+    "user": "south.example",
+    "path": "/var/www/staging.south.example/public_html",
+    "url": "https://staging.south.example",
+    "identityFile": "/home/you/.ssh/south-simply.pem"
   }
 }
 ```
@@ -57,7 +57,7 @@ This rsyncs:
 | Local | Remote |
 |-------|--------|
 | `wordpress/import/` | `{staging.path}/import/` |
-| `content-recovery-workspace/storage/timework/` | `{staging.path}/import/storage/timework/` |
+| `content-recovery-workspace/storage/south/` | `{staging.path}/import/storage/south/` |
 
 Dry run first:
 
@@ -104,10 +104,10 @@ Also consider:
 ## Step 5 — Verify
 
 ```bash
-curl -s "https://staging.timework.dk/import/api/index.php?path=health"
+curl -s "https://staging.south.example/import/api/index.php?path=health"
 ```
 
-Open `https://staging.timework.dk/import/` and enter token if configured.
+Open `https://staging.south.example/import/` and enter token if configured.
 
 ---
 

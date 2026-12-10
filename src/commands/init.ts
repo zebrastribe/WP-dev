@@ -196,7 +196,7 @@ export async function cmdInit(): Promise<void> {
 
     const domainRaw = await askOptional(
       rl,
-      "Main site domain (e.g. stri.be) — guesses VPS-style staging./prod + /var/www/<slug> [empty = configure staging & production separately; recommended on shared hosting]",
+      "Main site domain (e.g. north.example) — guesses VPS-style staging./prod + /var/www/<slug> [empty = configure staging & production separately; recommended on shared hosting]",
       "",
     );
 

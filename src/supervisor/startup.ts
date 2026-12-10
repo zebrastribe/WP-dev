@@ -104,9 +104,16 @@ export async function runStartupStateMachine(
   await recoverStaleState(loaded);
   await runFilesystemRecovery(loaded);
 
+  const sslForPorts =
+    options.sslEnabled ??
+    /^(1|true|yes)$/i.test(
+      readEnvValue(existsSync(envPath) ? readFileSync(envPath, "utf8") : "", "WPDEV_LOCAL_HTTPS"),
+    );
+
   let portResult = await validateReservedPorts(loaded, envPath, {
     strict: options.strictPorts !== false,
     relocate: Boolean(options.relocatePorts),
+    sslEnabled: sslForPorts,
   });
 
   if (!portResult.ok && options.reclaimPorts) {
@@ -114,6 +121,7 @@ export async function runStartupStateMachine(
     portResult = await validateReservedPorts(loaded, envPath, {
       strict: true,
       relocate: false,
+      sslEnabled: sslForPorts,
     });
   }
 

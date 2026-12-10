@@ -1,6 +1,6 @@
 /**
  * One command for WP-dev Local: npm start
- * Installs and builds the first time, then starts WordPress and opens Setup.
+ * Installs and builds the first time, then starts WordPress and opens Environments.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";

@@ -16,6 +16,7 @@ import { stripControlChars, sanitizeArgsForLog } from "./runner-log-utils.mjs";
 import { readRemoteEnv, sshOptsShell } from "./runner-remote-env.mjs";
 import { logPathForWorkdir, logDirForWorkdir, LOG_DIR_NAME, LOG_FILE_NAME } from "./runner-log-constants.mjs";
 import { SHOW_HOST_PUBKEY } from "./show-host-pubkey.mjs";
+import { GENERATE_KEYPAIR } from "./generate-keypair.mjs";
 import { capRunnerOutput } from "./runner-output.mjs";
 
 const PORT = Number(process.env.WPDEV_TERMINAL_RUNNER_PORT || 7682);
@@ -24,9 +25,13 @@ const RUNNER_TOKEN = process.env.WPDEV_TERMINAL_RUNNER_TOKEN || "";
 const ALLOWED_ORIGIN = process.env.WPDEV_TERMINAL_RUNNER_ORIGIN || "";
 const WORKDIR = process.env.WPDEV_TERMINAL_WORKDIR || "/workspace";
 const MAX_OUTPUT = 64_000;
-const MAX_IMPORT_BYTES = 1024 * 1024 * 1024;
+// Multi-GB sites: ceiling is env-tunable; default 64 GiB (was hard 1 GiB).
+const MAX_IMPORT_BYTES = Number(process.env.WPDEV_MAX_IMPORT_BYTES || 64 * 1024 * 1024 * 1024);
 const JOB_TTL_MS = 35 * 60 * 1000;
-const JOB_TIMEOUT_MS = 30 * 60 * 1000;
+/** Kill only after this long with no stdout/stderr (active jobs keep resetting). */
+const JOB_IDLE_TIMEOUT_MS = Number(process.env.WPDEV_JOB_IDLE_TIMEOUT_MS || 30 * 60 * 1000);
+/** Absolute ceiling even with continuous output (default 6 h). */
+const JOB_ABSOLUTE_TIMEOUT_MS = Number(process.env.WPDEV_JOB_ABSOLUTE_TIMEOUT_MS || 6 * 60 * 60 * 1000);
 
 if (AUTH === "wpdev:wpdev") {
   console.error("Refusing to start terminal runner: WPDEV_TERMINAL_AUTH is using insecure default.");
@@ -162,8 +167,11 @@ function isAllowedOrigin(req) {
 }
 
 function commandForAction(action, args) {
-  // The old name remains. The command only prints the existing public key.
-  if (action === "show_host_pubkey" || action === "generate_keypair") {
+  if (action === "generate_keypair") {
+    return GENERATE_KEYPAIR;
+  }
+  // Prints an existing host public key (does not create one — ~/.ssh is read-only).
+  if (action === "show_host_pubkey") {
     return SHOW_HOST_PUBKEY;
   }
   if (action === "ssh_test") {
@@ -172,9 +180,7 @@ function commandForAction(action, args) {
     const host = safeArg(args?.host);
     const path = safeArg(args?.path);
     if (!user || !host) return null;
-    if (!path) {
-      return 'echo "FAIL: WordPress path is required. Set staging.path / production.path to the folder that contains wp-config.php (not a parent of other sites)." >&2; exit 1';
-    }
+    // Empty path → Probe walks common WordPress roots and prints Path OK: <found>.
     let sshOpts;
     let configError = null;
     try {
@@ -187,17 +193,10 @@ function commandForAction(action, args) {
       return `echo "FAIL: Could not read SSH config for ${env}: ${configError.replace(/"/g, '\\"')}. Save wp-dev.config.json first." >&2; exit 1`;
     }
     const sshCmd = `ssh ${sshOpts} ${user}@${host}`;
-    return (
-      `echo "Running: ${sshCmd} ..."; ` +
-      `${sshCmd} ` +
-      `'set -e; P=${path}; ` +
-      `test -d "\$P" || { echo "FAIL: path does not exist: \$P"; exit 1; }; ` +
-      `if [ ! -f "\$P/wp-config.php" ] && [ ! -f "\$P/wp-config-sample.php" ]; then ` +
-      `echo "FAIL: \$P is not a WordPress root (no wp-config.php). Point path at this site only — not a parent with other sites/logs."; exit 1; fi; ` +
-      `if [ -f "\$P/wp-dev.config.json" ] || [ -f "\$P/docker/terminal-runner.mjs" ]; then ` +
-      `echo "FAIL: WP-dev tooling found inside \$P. Keep WP-dev on your workstation; path must be the site docroot only."; exit 1; fi; ` +
-      `echo "Path OK: \$P (WordPress root)"; ls -la "\$P" | head -n 40; wp --path="\$P" --info'`
-    );
+    const remoteBody = path
+      ? `set -e; P=${path}; test -d "$P" || { echo "FAIL: path does not exist: $P"; exit 1; }; if [ ! -f "$P/wp-config.php" ] && [ ! -f "$P/wp-config-sample.php" ]; then echo "FAIL: $P is not a WordPress root (no wp-config.php). Point path at this site only — not a parent with other sites/logs."; exit 1; fi; if [ -f "$P/wp-dev.config.json" ] || [ -f "$P/docker/terminal-runner.mjs" ]; then echo "FAIL: WP-dev tooling found inside $P. Keep WP-dev on your workstation; path must be the site docroot only."; exit 1; fi; echo "Path OK: $P (WordPress root)"; ls -la "$P" | head -n 40; wp --path="$P" --info`
+      : `set -e; FOUND=""; for CAND in /var/www/html /var/www/live /var/www/staging /var/www/public_html /home/*/public_html /home/*/www public_html www html; do for P in $CAND; do [ -f "$P/wp-config.php" ] || [ -f "$P/wp-config-sample.php" ] || continue; [ -f "$P/wp-dev.config.json" ] && continue; FOUND="$P"; break 2; done; done; if [ -z "$FOUND" ]; then echo "FAIL: could not auto-detect WordPress path. Set the path to the folder that contains wp-config.php."; exit 1; fi; echo "Path OK: $FOUND (WordPress root, auto-detected)"; ls -la "$FOUND" | head -n 40; wp --path="$FOUND" --info`;
+    return `echo "Running: ${sshCmd} ..."; ${sshCmd} ${JSON.stringify(remoteBody)}`;
   }
   if (action === "wpdev_doctor") {
     const env = safeArg(args?.env);
@@ -507,28 +506,45 @@ function startJob(command, extraEnv = {}) {
     env: { ...process.env, WPDEV_ASSUME_YES: "1", ...extraEnv },
   });
   job.child = child;
-  const timeout = setTimeout(() => {
+  const armIdle = () => {
+    if (job.timeout) clearTimeout(job.timeout);
+    job.timeout = setTimeout(() => {
+      if (job.status === "running") {
+        killJobTree(job);
+        job.output = capRunnerOutput(job.output, "\n[runner] job idle timeout exceeded\n", MAX_OUTPUT);
+        job.status = "done";
+        job.exitCode = 124;
+        job.updatedAt = Date.now();
+      }
+    }, JOB_IDLE_TIMEOUT_MS);
+  };
+  armIdle();
+  const absolute = setTimeout(() => {
     if (job.status === "running") {
       killJobTree(job);
-      job.output = capRunnerOutput(job.output, "\n[runner] job timeout exceeded\n", MAX_OUTPUT);
+      job.output = capRunnerOutput(job.output, "\n[runner] job absolute timeout exceeded\n", MAX_OUTPUT);
       job.status = "done";
       job.exitCode = 124;
       job.updatedAt = Date.now();
     }
-  }, JOB_TIMEOUT_MS);
-  job.timeout = timeout;
+  }, JOB_ABSOLUTE_TIMEOUT_MS);
   const append = (chunk) => {
     const text = Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
     job.output = capRunnerOutput(job.output, text, MAX_OUTPUT);
     job.updatedAt = Date.now();
+    armIdle();
   };
   child.stdout.on("data", append);
   child.stderr.on("data", append);
   const heartbeat = setInterval(() => {
-    if (job.status === "running") job.updatedAt = Date.now();
+    if (job.status === "running") {
+      job.updatedAt = Date.now();
+      armIdle();
+    }
   }, 30_000);
   child.on("close", (code) => {
-    clearTimeout(timeout);
+    if (job.timeout) clearTimeout(job.timeout);
+    clearTimeout(absolute);
     clearInterval(heartbeat);
     if (job.status === "running") {
       job.status = "done";
@@ -539,7 +555,8 @@ function startJob(command, extraEnv = {}) {
     job.timeout = null;
   });
   child.on("error", (err) => {
-    clearTimeout(timeout);
+    if (job.timeout) clearTimeout(job.timeout);
+    clearTimeout(absolute);
     clearInterval(heartbeat);
     append(`\n[runner error] ${err?.message || String(err)}\n`);
     if (job.status === "running") {

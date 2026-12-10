@@ -41,7 +41,7 @@ function hostNotReady(host: string): boolean {
  * Theme-only maps to `push/pull theme` — never the database.
  */
 export function SyncPage({ mode = "site" }: { mode?: "site" | "theme" } = {}) {
-  const { canRun } = useRunnerSecrets("Unlock admin to sync between environments.");
+  const { canRun } = useRunnerSecrets("Waiting for admin session and runners…");
   const { job, run, cancel, outputRef, reset, isRunning } = useRunnerJob("sync", canRun);
   const adapter = useMemo(() => createLocalAdapter(run), [run]);
 
@@ -447,7 +447,7 @@ export function SyncPage({ mode = "site" }: { mode?: "site" | "theme" } = {}) {
         </details>
       ) : null}
 
-      <LockedGate message="Unlock admin to run preview and sync.">
+      <LockedGate message="Waiting for admin session and runners…">
         <section className="space-y-3" aria-labelledby="sync-run">
           <h2 id="sync-run" className="text-xs font-bold uppercase tracking-wide text-slate-500">
             {mode === "theme" ? "2. Run" : "3. Run"}
@@ -510,7 +510,7 @@ export function SyncPage({ mode = "site" }: { mode?: "site" | "theme" } = {}) {
                   !canStart
                     ? scope === "full" && !previewDone
                       ? "Run Preview first"
-                      : "Unlock admin or wait for the current job"
+                      : "Wait for admin session or the current job"
                     : undefined
                 }
               >

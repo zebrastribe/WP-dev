@@ -17,7 +17,7 @@ function hostLine(row: Remote | undefined, empty: string): string {
 }
 
 /**
- * Environments: the first-run wizard until a server is saved, then cards for Local, Staging, and Production.
+ * Environments: knife-tip first-run (SSH + domains/ports), then cards for Local / Staging / Production.
  */
 export function SetupStagingPage() {
   const [cfg, setCfg] = useState<Record<string, unknown> | null>(null);
@@ -36,7 +36,9 @@ export function SetupStagingPage() {
   const local = cfg?.local as LocalCfg | undefined;
   const staging = cfg?.staging as Remote | undefined;
   const production = cfg?.production as Remote | undefined;
-  const configured = Boolean(local?.url?.trim() || readyHost(staging?.host) || readyHost(production?.host));
+  const configured = Boolean(
+    readyHost(staging?.host) || readyHost(production?.host),
+  );
   const showWizard = !configured || editing;
 
   return (
@@ -44,10 +46,10 @@ export function SetupStagingPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Environments</h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Local, Staging, and Production for this project. Sync, backups, and updates are their own tabs.
+          Add SSH access and site URLs. Then Backup and Sync work.
         </p>
       </div>
-      <LockedGate message="Unlock admin to configure remote servers.">
+      <LockedGate message="Starting admin session…">
         {configured && !editing ? (
           <div className="grid gap-3 lg:grid-cols-3">
             <article className="space-y-2 rounded-xl border border-slate-200 p-4 dark:border-slate-700">
@@ -61,12 +63,18 @@ export function SetupStagingPage() {
               <p className="break-all text-sm text-slate-600 dark:text-slate-300">
                 {hostLine(staging, "Staging is not set up yet.")}
               </p>
+              {staging?.url?.trim() ? (
+                <p className="break-all text-xs text-slate-500">{staging.url}</p>
+              ) : null}
             </article>
             <article className="space-y-2 rounded-xl border border-slate-200 p-4 dark:border-slate-700">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Production</h2>
               <p className="break-all text-sm text-slate-600 dark:text-slate-300">
                 {hostLine(production, "Production is not set up yet.")}
               </p>
+              {production?.url?.trim() ? (
+                <p className="break-all text-xs text-slate-500">{production.url}</p>
+              ) : null}
             </article>
           </div>
         ) : null}

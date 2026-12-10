@@ -17,7 +17,8 @@ const WORKDIR = process.env.WPDEV_TERMINAL_WORKDIR || process.cwd();
 const MAX_OUTPUT = 64_000;
 /** Keep finished jobs briefly; never prune while status is still running. */
 const JOB_TTL_MS = 35 * 60 * 1000;
-const JOB_TIMEOUT_MS = 30 * 60 * 1000;
+const JOB_IDLE_TIMEOUT_MS = Number(process.env.WPDEV_JOB_IDLE_TIMEOUT_MS || 30 * 60 * 1000);
+const JOB_ABSOLUTE_TIMEOUT_MS = Number(process.env.WPDEV_JOB_ABSOLUTE_TIMEOUT_MS || 6 * 60 * 60 * 1000);
 
 if (!AUTH || AUTH === "wpdev:wpdev") {
   console.error("Refusing to start host runner: WPDEV_TERMINAL_AUTH is missing/insecure.");
@@ -369,29 +370,46 @@ function startJob(command, extraEnv = {}) {
     env: { ...process.env, WPDEV_ASSUME_YES: "1", ...extraEnv },
   });
   job.child = child;
-  const timeout = setTimeout(() => {
+  const armIdle = () => {
+    if (job.timeout) clearTimeout(job.timeout);
+    job.timeout = setTimeout(() => {
+      if (job.status === "running") {
+        killJobTree(job);
+        job.output = capRunnerOutput(job.output, "\n[host-runner] job idle timeout exceeded\n", MAX_OUTPUT);
+        job.status = "done";
+        job.exitCode = 124;
+        job.updatedAt = Date.now();
+      }
+    }, JOB_IDLE_TIMEOUT_MS);
+  };
+  armIdle();
+  const absolute = setTimeout(() => {
     if (job.status === "running") {
       killJobTree(job);
-      job.output = capRunnerOutput(job.output, "\n[host-runner] job timeout exceeded\n", MAX_OUTPUT);
+      job.output = capRunnerOutput(job.output, "\n[host-runner] job absolute timeout exceeded\n", MAX_OUTPUT);
       job.status = "done";
       job.exitCode = 124;
       job.updatedAt = Date.now();
     }
-  }, JOB_TIMEOUT_MS);
-  job.timeout = timeout;
+  }, JOB_ABSOLUTE_TIMEOUT_MS);
   const append = (chunk) => {
     const text = Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
     job.output = capRunnerOutput(job.output, text, MAX_OUTPUT);
     job.updatedAt = Date.now();
+    armIdle();
   };
   child.stdout.on("data", append);
   child.stderr.on("data", append);
   // Quiet jobs (e.g. remote dumps with little stdout) must not look abandoned.
   const heartbeat = setInterval(() => {
-    if (job.status === "running") job.updatedAt = Date.now();
+    if (job.status === "running") {
+      job.updatedAt = Date.now();
+      armIdle();
+    }
   }, 30_000);
   child.on("close", (code) => {
-    clearTimeout(timeout);
+    if (job.timeout) clearTimeout(job.timeout);
+    clearTimeout(absolute);
     clearInterval(heartbeat);
     if (job.status === "running") {
       job.status = "done";
@@ -402,7 +420,8 @@ function startJob(command, extraEnv = {}) {
     job.timeout = null;
   });
   child.on("error", (err) => {
-    clearTimeout(timeout);
+    if (job.timeout) clearTimeout(job.timeout);
+    clearTimeout(absolute);
     clearInterval(heartbeat);
     append(`\n[host-runner error] ${err?.message || String(err)}\n`);
     if (job.status === "running") {

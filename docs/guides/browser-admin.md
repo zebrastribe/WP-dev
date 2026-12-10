@@ -138,7 +138,7 @@ npm run admin:dev
 
 ## Local acceptance checklist
 
-When dogfooding the browser UI:
+When exercising the browser UI locally:
 
 - The header shows the project folder. A closed session shows **Unlock admin**; an open session shows **Sign out**.
 - Sync offers Staging → Local, Production → Local, and Local → Staging. Full-site Local → Production is not a button. Preview runs before Start.

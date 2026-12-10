@@ -2,7 +2,7 @@
 
 **Audience:** wp-dev maintainers and project leads  
 **Status:** Shipped in wp-dev CLI  
-**Reference project:** timework.dk (`agency-starter` theme)
+**Reference project:** south.example (`agency-starter` theme)
 
 ---
 
@@ -24,12 +24,12 @@ Aliases: `wp-dev theme push <env>`, `wp-dev theme pull <env>`.
 
 ## Problem statement
 
-### What went wrong on timework.dk
+### What went wrong on south.example
 
 Developers working on **Agency Starter** locally need:
 
 1. **Localhost** — full source tree, watch mode, demo content, experimental pages
-2. **Production (timework.dk)** — compiled PHP/CSS/JS only, **existing production DB and uploads untouched**
+2. **Production (south.example)** — compiled PHP/CSS/JS only, **existing production DB and uploads untouched**
 
 Using `wp-dev push production` for theme updates would:
 
@@ -160,7 +160,7 @@ Automatically runs `fix-permissions` before pull and `fix-runtime-permissions` a
 
 ## Recommended workflows
 
-### A — Theme developer (timework.dk)
+### A — Theme developer (south.example)
 
 ```bash
 # Daily local work
@@ -270,13 +270,13 @@ npm run build
 npm test    # includes tests/theme-path.test.ts
 ```
 
-### Manual (timework.dk)
+### Manual (south.example)
 
 1. `npm run wp-dev -- validate --remote staging`
 2. `npm run wp-dev -- theme build`
 3. `npm run wp-dev -- push theme production --dry-run` — verify remote path only
 4. `npm run wp-dev -- push theme production --build` — deploy
-5. Verify timework.dk front page, blocks, and wp-admin plugin updates still work
+5. Verify south.example front page, blocks, and wp-admin plugin updates still work
 6. Confirm production DB content unchanged (spot-check a page edited only locally)
 
 ### Regression
@@ -289,7 +289,7 @@ npm test    # includes tests/theme-path.test.ts
 
 ## Migration guide for existing projects
 
-### timework (already configured)
+### south (already configured)
 
 `wp-dev.config.json` includes:
 
@@ -313,7 +313,7 @@ npm run wp-dev -- push theme production --build
 
 ### Config URL hygiene
 
-timework production config still has `"url": "http://timework.dk"`. Consider updating to `https://timework.dk` so any future full push search-replace uses HTTPS. Theme-only deploys are unaffected.
+south production config still has `"url": "http://south.example"`. Consider updating to `https://south.example` so any future full push search-replace uses HTTPS. Theme-only deploys are unaffected.
 
 ---
 
@@ -344,7 +344,7 @@ No. Only files under `wp-content/themes/<slug>/`.
 Restore from the `pre-push-*.sql` snapshot printed by wp-dev, or hosting backup. Files may need manual reconciliation.
 
 **Q: Why default to agency-starter?**  
-First consumer was timework.dk; override with `themePath` for other themes.
+First consumer was south.example; override with `themePath` for other themes.
 
 ---
 
@@ -356,4 +356,4 @@ First consumer was timework.dk; override with `themePath` for other themes.
 
 ---
 
-*Last updated: June 2026 — implemented for timework.dk / Agency Starter workflow.*
+*Last updated: June 2026 — implemented for south.example / Agency Starter workflow.*

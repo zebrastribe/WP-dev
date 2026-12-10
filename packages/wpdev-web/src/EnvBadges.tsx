@@ -93,7 +93,7 @@ export function EnvBadges() {
     return (
       <div className="flex flex-wrap gap-2" aria-label="Environments">
         <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-          Unlock to see environments
+          Loading environments…
         </span>
       </div>
     );

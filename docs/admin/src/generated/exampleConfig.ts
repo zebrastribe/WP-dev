@@ -7,26 +7,19 @@ export const EXAMPLE_WP_DEV_CONFIG = {
     "path": "./docker",
     "composeFile": "docker-compose.yml",
     "composeService": "wpcli",
-    "wpRoot": "./wordpress",
-    "themePath": "./wordpress/wp-content/themes/agency-starter",
-    "themeSlug": "agency-starter"
+    "wpRoot": "./wordpress"
   },
   "staging": {
     "host": "staging.example.invalid",
     "user": "deploy",
-    "path": "/var/www/staging-not-used",
-    "url": "https://staging.example.invalid",
-    "httpAuth": {
-      "enabled": true,
-      "username": "staging",
-      "password": "change-me-on-real-staging"
-    }
+    "path": "/var/www/staging",
+    "url": "https://staging.example.invalid"
   },
   "production": {
-    "host": "example.com",
+    "host": "production.example.invalid",
     "user": "deploy",
     "path": "/var/www/live",
-    "url": "https://example.com"
+    "url": "https://production.example.invalid"
   },
   "sync": {
     "plugins": {

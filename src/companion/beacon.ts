@@ -126,6 +126,8 @@ function allowedBeaconOrigin(origin: string | undefined): string | null {
     .map((item) => item.trim())
     .filter(Boolean);
   if (extra.includes(origin)) return origin;
+  const cloud = (process.env.WPDEV_CLOUD_ORIGIN ?? "").trim();
+  if (cloud && origin === cloud) return origin;
   if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return origin;
   return null;
 }
@@ -189,13 +191,22 @@ function quoteExecArg(value: string): string {
 
 /** User service text. Docker restarts WordPress; this restarts the beacon the same way. */
 export function systemdUnitText(node: string, script: string): string {
+  const origins = (process.env.WPDEV_COMPANION_ORIGINS ?? "").trim();
+  const cloud = (process.env.WPDEV_CLOUD_ORIGIN ?? "").trim();
+  const envLines = [
+    origins ? `Environment=WPDEV_COMPANION_ORIGINS=${origins}` : "",
+    cloud ? `Environment=WPDEV_CLOUD_ORIGIN=${cloud}` : "",
+  ]
+    .filter(Boolean)
+    .map((line) => `${line}\n`)
+    .join("");
   return `[Unit]
 Description=WP-dev companion beacon
 After=default.target
 
 [Service]
 ExecStart=${quoteExecArg(node)} ${quoteExecArg(script)} companion serve
-Restart=always
+${envLines}Restart=always
 RestartSec=2
 
 [Install]

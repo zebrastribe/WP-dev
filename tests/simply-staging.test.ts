@@ -35,11 +35,11 @@ describe("findSimplyProductForApex", () => {
     const p = findSimplyProductForApex(
       [
         { object: "other.com", cancelled: false, domain: { name: "other.com" } },
-        { object: "stri.be", cancelled: false, domain: { name: "stri.be" } },
+        { object: "north.example", cancelled: false, domain: { name: "north.example" } },
       ],
-      "stri.be",
+      "north.example",
     );
-    expect(p?.object).toBe("stri.be");
+    expect(p?.object).toBe("north.example");
   });
   it("skips cancelled", () => {
     const p = findSimplyProductForApex(
@@ -51,16 +51,16 @@ describe("findSimplyProductForApex", () => {
 });
 
 describe("pickStagingTargetIpv4", () => {
-  const apex = "stri.be";
+  const apex = "north.example";
   const records = [
-    { name: "stri.be", type: "A", data: "10.0.0.1" },
-    { name: "www.stri.be", type: "A", data: "203.0.113.7" },
+    { name: "north.example", type: "A", data: "10.0.0.1" },
+    { name: "www.north.example", type: "A", data: "203.0.113.7" },
   ];
 
   it("prefers webserver IP from product", () => {
     const ip = pickStagingTargetIpv4(
       {
-        object: "stri.be",
+        object: "north.example",
         servers: { webserver: { ip: "198.51.100.2" } },
       },
       records,
@@ -71,13 +71,13 @@ describe("pickStagingTargetIpv4", () => {
 
   it("falls back to apex then www A record", () => {
     expect(
-      pickStagingTargetIpv4({ object: "stri.be" }, [{ name: "stri.be", type: "A", data: "10.0.0.2" }], apex),
+      pickStagingTargetIpv4({ object: "north.example" }, [{ name: "north.example", type: "A", data: "10.0.0.2" }], apex),
     ).toBe("10.0.0.2");
-    expect(pickStagingTargetIpv4({ object: "stri.be" }, records, apex)).toBe("10.0.0.1");
+    expect(pickStagingTargetIpv4({ object: "north.example" }, records, apex)).toBe("10.0.0.1");
     expect(
       pickStagingTargetIpv4(
-        { object: "stri.be" },
-        [{ name: "www.stri.be", type: "A", data: "203.0.113.9" }],
+        { object: "north.example" },
+        [{ name: "www.north.example", type: "A", data: "203.0.113.9" }],
         apex,
       ),
     ).toBe("203.0.113.9");
@@ -86,11 +86,11 @@ describe("pickStagingTargetIpv4", () => {
 
 describe("dnsNameMatchesFqdn", () => {
   it("matches full fqdn and short label forms", () => {
-    expect(dnsNameMatchesFqdn("staging.stri.be", "staging.stri.be", "stri.be")).toBe(true);
-    expect(dnsNameMatchesFqdn("staging", "staging.stri.be", "stri.be")).toBe(true);
+    expect(dnsNameMatchesFqdn("staging.north.example", "staging.north.example", "north.example")).toBe(true);
+    expect(dnsNameMatchesFqdn("staging", "staging.north.example", "north.example")).toBe(true);
   });
 
   it("does not match other names", () => {
-    expect(dnsNameMatchesFqdn("dev", "staging.stri.be", "stri.be")).toBe(false);
+    expect(dnsNameMatchesFqdn("dev", "staging.north.example", "north.example")).toBe(false);
   });
 });
