@@ -69,10 +69,12 @@ vi.mock("../src/utils/sync-lock.js", () => ({
 
 vi.mock("../src/utils/sql-dump-validate.js", () => ({
   assertValidSqlDump: vi.fn(),
+  assertValidSqlDumpFile: vi.fn(),
 }));
 
 vi.mock("../src/utils/sql-dump-prefix.js", () => ({
   detectTablePrefixFromSqlDump: vi.fn().mockReturnValue("wp_"),
+  readSqlDumpHints: vi.fn().mockResolvedValue({ prefix: "wp_" }),
 }));
 
 function mockSafeSshSession() {
